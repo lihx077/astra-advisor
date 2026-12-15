@@ -9,12 +9,12 @@
 - **零第三方中转，直接消耗本机 Codex 额度**：通过 `codex exec` 直接复用你本机 `codex login` 的登录态，无需额外 API Key。
 - **自动触发 + 全局一键开关**：以 Antigravity 全局插件（`rules/AGENTS.md` + `SKILL.md` + 零第三方依赖 Python 包装脚本）形式安装，打开任意项目自动生效，可在插件页随时一键启停。
 - **7 种协作模式与清晰权限边界**：
-  - `review`：交付前独立审查与 0–100 五维度打分（正确性 / 完整度 / 健壮性 / 安全性 / 可维护性），**强制 `read-only`** + 本地 JSON Schema 强校验（无论默认或显式评分 Schema，存在 `critical` 缺陷时自动拒绝 `approve`）。
+  - `review`：交付前独立审阅代码、技术方案、**设计报告、实验报告或论文**并输出 0–100 五维度打分（逻辑/技术正确性、完整度、严谨性/健壮性、安全/合规、清晰/可维护性）与具体修改意见，**强制 `read-only`** + 本地 JSON Schema 强校验（无论默认或显式评分 Schema，存在 `critical` 缺陷时自动拒绝 `approve`）；加 `--persist` 可保留 `thread_id` 方便多轮追问。
   - `git-review`：调用原生 `codex exec review` 对 Git 差异做自由格式审查，**强制 `read-only`**。
   - `advise`：关键架构决策与重构前的第二视角批判意见，**强制 `read-only`**。
   - `unblock`：主代理连续卡壳或遇到疑难报错时自动求助“怎么执行 / 如何破局”，**强制 `read-only`** + 默认严格档（`ultra`）。
-  - `execute` / `fork`：把 Codex 当成可读写子代理直接派活，默认 **`workspace-write`**（Git 仓库支持 `--worktree` 隔离并行分支并经 Git 核验后回传 `worktree_path`，强制校验 `thread_id`）。
-  - `resume`：多轮续接既有 `thread_id` 继续追问或返工，**默认 `read-only`**（需要写权限时显式传 `--sandbox workspace-write` 或 `--inherit-sandbox`）。
+  - `execute` / `fork`：把 Codex 当成可读写子代理直接派活，默认 **`workspace-write`**（Git 仓库支持 `--worktree` 隔离并行分支并经 Git 核验后回传 `worktree_path`，强制校验 `thread_id`；经用户明确授权后也可通过 `--full-access` 脱离沙箱运行，或加 `--add-dir` / `--keep-mcp` 扩展能力）。
+  - `resume`：基于 `thread_id` 连续进行多轮对话、追问或返工，**默认 `read-only`**（需要写权限或全权限时显式传 `--sandbox workspace-write`、`--inherit-sandbox` 或 `--full-access`）。
 - **面向长耗时深度推理**：支持 `xhigh` / `ultra` 深度思考，实时流式输出 `[astra]` 进度到 `stderr`；超时通过 **Windows Job Object（尽力而为绑定 + `taskkill /F /T` 兜底）/ POSIX 进程组** 清理子进程并返回退出码 `124`。
 - **安全与跨机器护栏**：
   - 动态探测用户级 `~/.codex/config.toml` 与项目级 `.codex/config.toml` 中已存在的 MCP 服务器按需隔离，区分 `discovered` / `disabled` / `unmanageable`（Python 3.11+ 使用标准库 `tomllib` 完整解析；Python 3.10 降级为正则扫描并标记未完整解析，可加 `--strict-mcp-isolation` 强制要求完整隔离）；
@@ -86,9 +86,9 @@ $ASTRA = "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-adv
 # 1) 零额度环境与 CLI 能力自检
 python $ASTRA --doctor
 
-# 2) 严格审查与 0-100 五维打分（原子写入报告）
-python $ASTRA --mode review --strict --cd . --context-file src/app.py --out review_report.json `
-  --prompt "请严格审查 src/app.py 的正确性、边界条件与安全风险并打分。"
+# 2) 严格审阅代码或设计报告并按 0-100 五维打分（加 --persist 可保留 thread_id 连续多轮追问）
+python $ASTRA --mode review --strict --persist --cd . --context-file docs/design_report.md --out review_report.json `
+  --prompt "请严格审阅这份设计报告并按 0-100 打分，逐条指出逻辑漏洞、论证薄弱点并给出具体修改意见。"
 
 # 3) 委派子代理到独立 Git worktree 写代码与单测
 python $ASTRA --mode execute --worktree --cd . `

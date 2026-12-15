@@ -1,11 +1,11 @@
 {
   "name": "astra-advisor",
   "displayName": "GPT-6.3-Astra 协同顾问与子代理",
-  "version": "1.2.1",
-  "description": "Global multi-agent collaboration plugin that automatically invokes local Codex CLI (gpt-6.3-astra or user-configured model) for review, scoring, second opinions, unblocking advice, and delegable subagent execution.",
+  "version": "1.2.2",
+  "description": "Global multi-agent collaboration plugin that automatically invokes local Codex CLI (gpt-6.3-astra or user-configured model) for reviewing & scoring code/plans/design reports, giving feedback, unblocking advice, and multi-turn delegable subagent execution.",
   "suggestedPrompts": [
-    "请让 gpt-6.3-astra 对当前代码/方案做一轮严格审查并打分",
-    "把这项独立子任务委派给 gpt-6.3-astra 作为子代理执行，完成后由你验收",
-    "请就这个疑难问题向 gpt-6.3-astra 请教具体的执行与破局方案"
+    "请让 gpt-6.3-astra 对当前代码、技术方案或设计报告做一轮严格审阅、打分并提出具体修改意见",
+    "把这项子任务委派给 gpt-6.3-astra 作为子代理执行（必要时连续多轮迭代），完成后由你验收",
+    "请就这个疑难问题向 gpt-6.3-astra 请教根因分析与具体执行破局方案"
   ]
 }

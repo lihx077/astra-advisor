@@ -27,7 +27,7 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
 
 | 模式 (`--mode`) | 用途 | 默认推理强度 | 沙箱策略 | 默认输出 | 会话持久化 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `review` | 代码/方案/文档审查与 0–100 五维评分 | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 强校验 JSON 评分报告（禁止 `critical`+`approve`） | 否（`--persist` 可保留） |
+| `review` | 代码/方案/**设计报告/实验报告/论文**审阅与 0–100 五维评分 | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 强校验 JSON 评分报告（禁止 `critical`+`approve`） | 否（加 `--persist` 可保留 `thread_id` 连续追问） |
 | `advise` | 提出意见、架构权衡、第二视角 | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 中文建议（`--structured` 可 JSON） | 否（`--persist` 可保留） |
 | `unblock` | 卡壳破局、根因诊断、询问怎么执行 | **`ultra`** | **强制 `read-only`** | 强校验执行步骤 JSON | 否（`--persist` 可保留） |
 | `git-review` | 原生 `codex exec review` 审 Git diff/commit | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 原生自由格式审查结论 | 否（`--persist` 可保留） |
@@ -39,15 +39,16 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
 
 > **异步等待提示**：`xhigh` / `ultra` 深度推理通常运行 1–8 分钟。调用 `run_command` 时请设置 `WaitMsBeforeAsync=5000` 并配合 `NotificationTimeoutSeconds=600`（仅作状态唤醒，脚本自身硬超时由 `--timeout` 控制，默认 1800s，超时通过 Job Object / 进程组强杀整个后代进程树并返回退出码 `124`）。
 
-### 1. 审查并打分（常规 `xhigh` / 重大终审加 `--strict` 升 `ultra`）
+### 1. 审查并打分（代码 / 方案 / 设计报告；常规 `xhigh` / 重大终审加 `--strict` 升 `ultra`）
 
 ```powershell
+# 如希望审阅后接着追问多轮讨论，可加 --persist 保留 thread_id
 python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py" `
-  --mode review --strict `
+  --mode review --strict --persist `
   --cd "<项目目录>" `
-  --context-file "<相对 --cd 路径>" `
+  --context-file "<代码或设计报告路径>" `
   --out "review_report.json" `
-  --prompt "请严格审查此实现并按 0-100 打分，重点检查正确性、边界条件与安全隐患。"
+  --prompt "请严格审阅这份代码/设计报告并按 0-100 打分，逐条指出漏洞、论证不足之处并给出具体修改意见。"
 ```
 
 ### 2. 方案评审 / 提出意见
@@ -105,9 +106,11 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
   --cd "<Git项目目录>"
 ```
 
-## 安全边界与环境变量
+## 安全边界、脱离沙箱与多轮连续对话
 
-- **包装器边界 vs 子进程沙箱**：`--context-file`、`--image` 与 `--out` 默认必须位于 `--cd` 目录内，且拒绝 `--out` 指向符号链接或敏感文件；确需读写外部路径时需显式传 `--allow-external-paths`。
+- **包装器边界 vs 子进程沙箱**：`--context-file`、`--prompt-file`、`--image`、`--schema` 与 `--out` 默认位于 `--cd` 内，拒绝 `--out` 指向符号链接或敏感文件；确需读写外部路径时显式传 `--allow-external-paths`。
+- **脱离沙箱全权限**：在 `execute` / `fork` / `resume` 模式下，**经用户明确授权后**可传 `--full-access`（`danger-full-access`）脱离沙箱运行，或传 `--add-dir` / `--keep-mcp` 扩展目录与本机 MCP 能力。
+- **连续多轮对话**：`execute` / `fork` 默认持久化并返回 `thread_id`；`review` / `advise` / `unblock` 加 `--persist` 同样返回可续接的 `thread_id`。之后可反复调用 `--mode resume --session-id <thread_id>` 连续多轮对话，或用 `--mode fork --session-id <thread_id>` 分叉平行方案。
 - **环境变量自定义**：
   - `ASTRA_ADVISOR_MODEL`：默认 `gpt-6.3-astra`（设为 `auto` 则继承 `~/.codex/config.toml` 默认模型）
   - `ASTRA_ADVISOR_EFFORT`：常规档位，默认 `xhigh`（设为 `auto` 继承配置）

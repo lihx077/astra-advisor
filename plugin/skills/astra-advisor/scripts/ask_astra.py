@@ -47,7 +47,7 @@ try:
 except ImportError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 DEFAULT_MODEL = "gpt-6.3-astra"
 DEFAULT_EFFORT = "xhigh"
 DEFAULT_STRICT_EFFORT = "ultra"
@@ -686,14 +686,18 @@ def build_framed_prompt(mode: str, user_prompt: str, context_block: str, model_l
     )
     headers = {
         "review": (
-            f"你正在作为独立高级审查员与评分专家（{model_label}）与主代理协同工作。"
-            "请以客观、严苛、工程化标准审查以下内容或工作区文件，按 correctness/completeness/robustness/security/maintainability "
-            "给出 0-100 分真实评分；若存在任何未修复的 critical 级安全或正确性缺陷，verdict 不得为 approve。"
+            f"你正在作为独立高级审查员与评审专家（{model_label}）与主代理协同工作。"
+            "审查对象可能是代码、工程脚本、技术方案、设计报告、实验报告或学术论文。"
+            "请以客观、严苛的标准进行审阅并给出 0-100 五维度真实评分："
+            "correctness（逻辑/技术正确性）、completeness（结构/需求/论据完整度）、"
+            "robustness（边界处理/论证严谨性）、security（安全/合规/隐私风险）、"
+            "maintainability（代码可维护性或文档清晰可读性），并附具体位置、问题分级与可执行修改意见。"
+            "若存在任何未修复的 critical 级安全或正确性缺陷，verdict 不得为 approve。"
             f"{untrusted_note}请使用简体中文回复。\n\n"
         ),
         "advise": (
-            f"你正在作为高级技术顾问（{model_label}）与主代理协同工作。"
-            "请从批判性第二视角给出具体建议、潜在风险、遗漏边界和更优替代方案，避免泛泛而谈。"
+            f"你正在作为高级技术与文档评审顾问（{model_label}）与主代理协同工作。"
+            "无论是架构方案、代码实现还是设计报告/实验文档，请从批判性第二视角指出漏洞、论证薄弱处、遗漏边界并给出可落地的修改意见与替代方案。"
             f"{untrusted_note}请使用简体中文回复。\n\n"
         ),
         "unblock": (
