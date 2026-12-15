@@ -3852,18 +3852,25 @@ def _scrub_verify_output(text: str, raw_cmd: str | None, raw_args: list[str] | N
     needles: list[str] = []
     if raw_cmd and len(raw_cmd.strip()) >= 6:
         needles.append(raw_cmd.strip())
+    arg_tokens: list[str] = []
     if raw_args:
-        for tok in raw_args[1:]:
-            if len(tok) >= 6:
-                needles.append(tok)
+        arg_tokens = list(raw_args[1:])
     elif raw_cmd:
         try:
             parts = _split_windows_cmdline(raw_cmd) if os.name == "nt" else shlex.split(raw_cmd, posix=True)
-            for tok in parts[1:]:
-                if len(tok) >= 6:
-                    needles.append(tok)
+            arg_tokens = parts[1:]
         except Exception:
-            pass
+            arg_tokens = []
+    for tok in arg_tokens:
+        if len(tok) >= 6:
+            needles.append(tok)
+        if "=" in tok:
+            rhs = tok.split("=", 1)[1].strip("'\"")
+            if len(rhs) >= 6:
+                needles.append(rhs)
+        # Also scrub quoted literals >= 12 chars embedded inside inline verifier scripts/args
+        for lit in re.findall(r"['\"]([^'\"]{12,})['\"]", tok):
+            needles.append(lit)
     for n in sorted(set(needles), key=len, reverse=True):
         if n in scrubbed:
             scrubbed = scrubbed.replace(n, "<REDACTED_VERIFY_ARG>")
