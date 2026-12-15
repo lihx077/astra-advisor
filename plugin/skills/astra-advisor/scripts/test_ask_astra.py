@@ -98,6 +98,73 @@ if scenario == "oversized_output":
     print(json.dumps({"type": "turn.completed", "usage": {"output_tokens": 5}}))
     raise SystemExit(0)
 
+if scenario == "critical_minor_fixes_conflict":
+    payload = {
+        "overall_score": 88,
+        "verdict": "approve_with_minor_fixes",
+        "dimension_scores": {"correctness": 90, "completeness": 90, "robustness": 90, "security": 20, "maintainability": 90},
+        "summary": "critical with minor fixes verdict",
+        "issues": [{"severity": "critical", "location": "app.py:1", "description": "RCE", "fix": "remove eval"}],
+        "suggestions": [],
+        "next_actions": [],
+    }
+    text = json.dumps(payload, ensure_ascii=False)
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 42}}))
+    raise SystemExit(0)
+
+if scenario == "review_low_score_valid":
+    payload = {
+        "overall_score": 72,
+        "verdict": "revise",
+        "dimension_scores": {"correctness": 75, "completeness": 70, "robustness": 70, "security": 75, "maintainability": 70},
+        "summary": "needs work",
+        "issues": [{"severity": "major", "location": "app.py:10", "description": "missing guard", "fix": "add check"}],
+        "suggestions": [],
+        "next_actions": [],
+    }
+    text = json.dumps(payload, ensure_ascii=False)
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 200, "output_tokens": 50}}))
+    raise SystemExit(0)
+
+if scenario == "loop_two_rounds":
+    counter_path = Path(os.environ["MOCK_LOOP_COUNTER"])
+    count = int(counter_path.read_text(encoding="utf-8")) if counter_path.exists() else 0
+    count += 1
+    counter_path.write_text(str(count), encoding="utf-8")
+    # Call 1 = round 1 execute, Call 2 = round 1 review (70 revise), Call 3 = round 2 resume, Call 4 = round 2 review (91 approve)
+    is_review = "--output-schema" in args
+    if not is_review:
+        tid = "33333333-3333-3333-3333-333333333333"
+        text = f"worker step {count} ok"
+    else:
+        tid = f"44444444-4444-4444-4444-44444444444{count}"
+        score = 70 if count <= 2 else 91
+        verdict = "revise" if score < 85 else "approve"
+        issues = [{"severity": "major", "location": "a.py:1", "description": "fix me", "fix": "done"}] if score < 85 else []
+        text = json.dumps({
+            "overall_score": score,
+            "verdict": verdict,
+            "dimension_scores": {"correctness": score, "completeness": score, "robustness": score, "security": score, "maintainability": score},
+            "summary": f"round review score={score}",
+            "issues": issues,
+            "suggestions": [],
+            "next_actions": [],
+        }, ensure_ascii=False)
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 120, "output_tokens": 30}}))
+    raise SystemExit(0)
+
 if scenario == "json_secret_in_stderr_fail":
     sys.stderr.write('{"error":"auth","token":"my_json_token_9999","password":"my_json_password_8888"}\n')
     raise SystemExit(1)
@@ -215,6 +282,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         env = os.environ.copy()
         env["CODEX_HOME"] = str(self.codex_home)
         env["ASTRA_ADVISOR_CODEX_BIN"] = str(self.mock_codex)
+        env["ASTRA_ADVISOR_STATS_FILE"] = str(Path(self.tmp.name) / "test_stats.jsonl")
         for k in ("ASTRA_ADVISOR_MODEL", "ASTRA_ADVISOR_EFFORT", "ASTRA_ADVISOR_STRICT_EFFORT", "ASTRA_ADVISOR_TIMEOUT"):
             env.pop(k, None)
         if env_overrides:
@@ -503,6 +571,139 @@ class AskAstraRegressionTests(unittest.TestCase):
             ["--mode", "advise", "--keep-mcp", "--strict-mcp-isolation", "--cd", str(self.root), "--prompt", "hi", "--dry-run"]
         )
         self.assertEqual(rc3, 2)
+
+    def test_v13_critical_minor_fixes_rejected_and_review_passed_separated(self) -> None:
+        rc1, data1 = self._run_cli(
+            ["--mode", "review", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "critical_minor_fixes_conflict"},
+        )
+        self.assertNotEqual(rc1, 0)
+        self.assertEqual(data1.get("error_code"), "REVIEW_VERDICT_CONFLICT")
+
+        rc2, data2 = self._run_cli(
+            ["--mode", "review", "--min-score", "85", "--profile", "ic-report", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_low_score_valid"},
+        )
+        self.assertEqual(rc2, 0)
+        self.assertTrue(data2["ok"])
+        self.assertIs(data2["review_passed"], False)
+        self.assertEqual(data2["review_score"], 72)
+        self.assertEqual(data2["review_verdict"], "revise")
+        self.assertEqual(data2["profile"], "ic-report")
+
+    def test_v13_zero_dep_docx_extraction_and_corrupt_docx_error(self) -> None:
+        import zipfile
+
+        docx_path = self.root / "lab_report.docx"
+        xml_doc = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body>"
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>SRAM 抗辐照实验报告</w:t></w:r></w:p>'
+            "<w:p><w:r><w:t>工艺节点 28nm，电源电压 0.9V。</w:t></w:r></w:p>"
+            "<w:tbl>"
+            "<w:tr><w:tc><w:p><w:r><w:t>参数</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>数值</w:t></w:r></w:p></w:tc></w:tr>"
+            "<w:tr><w:tc><w:p><w:r><w:t>SNM</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>185mV</w:t></w:r></w:p></w:tc></w:tr>"
+            "</w:tbl>"
+            "</w:body></w:document>"
+        )
+        with zipfile.ZipFile(docx_path, "w") as zf:
+            zf.writestr("word/document.xml", xml_doc.encode("utf-8"))
+
+        text, truncated, _, fmt = ask_astra.read_attachment_content(docx_path, 50_000)
+        self.assertFalse(truncated)
+        self.assertEqual(fmt, "docx_extracted")
+        self.assertIn("# SRAM 抗辐照实验报告", text)
+        self.assertIn("工艺节点 28nm", text)
+        self.assertIn("| 参数 | 数值 |", text)
+        self.assertIn("| SNM | 185mV |", text)
+
+        bad_docx = self.root / "broken.docx"
+        bad_docx.write_bytes(b"not a zip")
+        rc_bad, data_bad = self._run_cli(
+            ["--mode", "review", "--cd", str(self.root), "--context-file", "broken.docx", "--prompt", "check", "--dry-run"]
+        )
+        self.assertNotEqual(rc_bad, 0)
+        self.assertEqual(data_bad.get("error_code"), "INVALID_DOCX")
+
+    def test_v13_stats_ledger_privacy_and_summary(self) -> None:
+        stats_file = Path(self.tmp.name) / "test_stats.jsonl"
+        rc1, _ = self._run_cli(
+            ["--mode", "review", "--profile", "report", "--cd", str(self.root), "--prompt", "SECRET_PROMPT_TEXT_DO_NOT_LOG"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_low_score_valid"},
+        )
+        self.assertEqual(rc1, 0)
+        self.assertTrue(stats_file.is_file())
+        raw_ledger = stats_file.read_text(encoding="utf-8")
+        self.assertNotIn("SECRET_PROMPT_TEXT_DO_NOT_LOG", raw_ledger)
+        self.assertNotIn(str(self.root), raw_ledger)
+
+        rc_st, st = self._run_cli(["--stats"])
+        self.assertEqual(rc_st, 0)
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["total_calls"], 1)
+        self.assertEqual(st["avg_review_score"], 72.0)
+        self.assertEqual(st["review_failed_count"], 1)
+        self.assertEqual(st["token_totals"]["input_tokens"], 200)
+
+    def test_v13_bounded_loop_mode_and_verify_gate(self) -> None:
+        # Reject max-rounds > 3
+        rc_bad, data_bad = self._run_cli(
+            ["--mode", "loop", "--max-rounds", "5", "--cd", str(self.root), "--prompt", "do work"]
+        )
+        self.assertNotEqual(rc_bad, 0)
+        self.assertEqual(data_bad.get("error_code"), "INVALID_MAX_ROUNDS")
+
+        # 2-round loop passes on round 2 when verify command passes and score hits 91
+        counter = Path(self.tmp.name) / "loop_cnt.txt"
+        rc_ok, data_ok = self._run_cli(
+            [
+                "--mode",
+                "loop",
+                "--max-rounds",
+                "2",
+                "--min-score",
+                "85",
+                "--verify-cmd",
+                f'"{sys.executable}" -c "print(123)"',
+                "--cd",
+                str(self.root),
+                "--out",
+                "loop_summary.json",
+                "--prompt",
+                "build feature",
+            ],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loop_two_rounds", "MOCK_LOOP_COUNTER": str(counter)},
+        )
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue(data_ok["ok"])
+        self.assertTrue(data_ok["loop_passed"])
+        self.assertEqual(data_ok["rounds_completed"], 2)
+        self.assertEqual(data_ok["final_score"], 91)
+        self.assertEqual(data_ok["exec_thread_id"], "33333333-3333-3333-3333-333333333333")
+        self.assertTrue((self.root / "loop_summary.json").is_file())
+
+        # Failing verify command prevents loop_passed even if reviewer scores 91
+        counter2 = Path(self.tmp.name) / "loop_cnt2.txt"
+        counter2.write_text("2", encoding="utf-8")
+        rc_fail_v, data_fail_v = self._run_cli(
+            [
+                "--mode",
+                "loop",
+                "--max-rounds",
+                "1",
+                "--verify-cmd",
+                f'"{sys.executable}" -c "raise SystemExit(1)"',
+                "--cd",
+                str(self.root),
+                "--prompt",
+                "build feature",
+            ],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loop_two_rounds", "MOCK_LOOP_COUNTER": str(counter2)},
+        )
+        self.assertEqual(rc_fail_v, 0)
+        self.assertTrue(data_fail_v["ok"])
+        self.assertFalse(data_fail_v["loop_passed"])
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(
