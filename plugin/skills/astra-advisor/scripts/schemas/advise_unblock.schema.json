@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "diagnosis",
+    "confidence",
+    "recommended_approach",
+    "step_by_step_plan",
+    "risks_and_pitfalls",
+    "alternatives",
+    "verification_checks"
+  ],
+  "properties": {
+    "diagnosis": {
+      "type": "string",
+      "description": "Root-cause diagnosis or core framing of the problem in Chinese."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["high", "medium", "low"]
+    },
+    "recommended_approach": {
+      "type": "string",
+      "description": "Clear recommendation on how to execute or unblock."
+    },
+    "step_by_step_plan": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "risks_and_pitfalls": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "alternatives": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "verification_checks": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

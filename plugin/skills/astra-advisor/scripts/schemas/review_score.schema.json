@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "overall_score",
+    "verdict",
+    "dimension_scores",
+    "summary",
+    "issues",
+    "suggestions",
+    "next_actions"
+  ],
+  "properties": {
+    "overall_score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Overall quality score from 0 to 100."
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["approve", "approve_with_minor_fixes", "revise", "reject"],
+      "description": "Review verdict. Must not be approve if any unresolved critical security/correctness issue exists."
+    },
+    "dimension_scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["correctness", "completeness", "robustness", "security", "maintainability"],
+      "properties": {
+        "correctness": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "completeness": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "robustness": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "security": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "maintainability": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "description": "Concise executive assessment in Chinese."
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "location", "description", "fix"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["critical", "major", "minor", "nit"] },
+          "location": { "type": "string" },
+          "description": { "type": "string" },
+          "fix": { "type": "string" }
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "next_actions": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

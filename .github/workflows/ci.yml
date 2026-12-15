@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run offline regression suite
+        run: python plugin/skills/astra-advisor/scripts/test_ask_astra.py
+      - name: Test Windows installer & uninstaller safety
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $base = Join-Path $env:RUNNER_TEMP "astra_ci_win"
+          if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force }
+          New-Item -ItemType Directory -Path $base -Force | Out-Null
+
+          $nonPlugin = Join-Path $base "nonplugin"
+          New-Item -ItemType Directory -Path $nonPlugin -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $nonPlugin "keep.txt") -Value "SAFE"
+
+          # 1. Non-plugin install must be rejected
+          $rejectedInstall = $false
+          try { .\install.ps1 -TargetDir $nonPlugin -SkipDoctor | Out-Null } catch { $rejectedInstall = $true }
+          if (-not $rejectedInstall) { throw "Expected install.ps1 to reject non-plugin directory" }
+          if (-not (Test-Path -LiteralPath (Join-Path $nonPlugin "keep.txt"))) { throw "Unrelated file was deleted!" }
+
+          # 2. Non-plugin uninstall must be rejected
+          $rejectedUninstall = $false
+          try { .\uninstall.ps1 -TargetDir $nonPlugin | Out-Null } catch { $rejectedUninstall = $true }
+          if (-not $rejectedUninstall) { throw "Expected uninstall.ps1 to reject non-plugin directory" }
+          if (-not (Test-Path -LiteralPath (Join-Path $nonPlugin "keep.txt"))) { throw "Unrelated file was deleted on uninstall!" }
+
+          # 3. Source repo plugin/ directory uninstall must be rejected
+          $rejectedSource = $false
+          try { .\uninstall.ps1 -TargetDir (Join-Path $PWD "plugin") | Out-Null } catch { $rejectedSource = $true }
+          if (-not $rejectedSource) { throw "Expected uninstall.ps1 to reject source plugin/ directory" }
+          if (-not (Test-Path -LiteralPath (Join-Path $PWD "plugin\plugin.json"))) { throw "Source plugin/ was damaged!" }
+
+          # 4. Fresh install, custom rules backup & preserve upgrade, verified uninstall
+          $target = Join-Path $base "astra-advisor"
+          .\install.ps1 -TargetDir $target -SkipDoctor
+          if (-not (Test-Path -LiteralPath (Join-Path $target ".astra-advisor-managed"))) { throw "Missing ownership marker" }
+          Add-Content -LiteralPath (Join-Path $target "rules\AGENTS.md") -Value "`n# CI_CUSTOM_RULE"
+          .\install.ps1 -TargetDir $target -SkipDoctor -PreserveRules
+          $rulesText = Get-Content -LiteralPath (Join-Path $target "rules\AGENTS.md") -Raw
+          if ($rulesText -notmatch "CI_CUSTOM_RULE") { throw "Custom rules were not preserved" }
+          $backups = Get-ChildItem -LiteralPath $base -Filter "astra-advisor.AGENTS.backup.*.md"
+          if ($backups.Count -lt 1) { throw "Custom rules backup was not created" }
+          .\uninstall.ps1 -TargetDir $target
+          if (Test-Path -LiteralPath $target) { throw "Uninstall failed to remove plugin directory" }
+      - name: Test POSIX installer & uninstaller safety
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x install.sh uninstall.sh
+          BASE="${RUNNER_TEMP}/astra_ci_posix"
+          rm -rf "${BASE}"
+          mkdir -p "${BASE}"
+
+          NON_PLUGIN="${BASE}/nonplugin"
+          TARGET="${BASE}/astra-advisor"
+          mkdir -p "${NON_PLUGIN}"
+          echo "SAFE" > "${NON_PLUGIN}/keep.txt"
+
+          # 1. Non-plugin install & uninstall rejected
+          if SKIP_DOCTOR=1 ./install.sh "${NON_PLUGIN}"; then
+            echo "Expected install.sh to reject non-plugin directory" >&2
+            exit 1
+          fi
+          test -f "${NON_PLUGIN}/keep.txt"
+          if ./uninstall.sh "${NON_PLUGIN}"; then
+            echo "Expected uninstall.sh to reject non-plugin directory" >&2
+            exit 1
+          fi
+          test -f "${NON_PLUGIN}/keep.txt"
+
+          # 2. Source repo plugin/ directory uninstall rejected
+          if ./uninstall.sh "${PWD}/plugin"; then
+            echo "Expected uninstall.sh to reject source plugin/ directory" >&2
+            exit 1
+          fi
+          test -f "${PWD}/plugin/plugin.json"
+
+          # 3. Fresh install, custom rules backup & preserve upgrade, verified uninstall
+          SKIP_DOCTOR=1 ./install.sh "${TARGET}"
+          test -f "${TARGET}/.astra-advisor-managed"
+          printf '\n# CI_CUSTOM_RULE\n' >> "${TARGET}/rules/AGENTS.md"
+          SKIP_DOCTOR=1 PRESERVE_RULES=1 ./install.sh "${TARGET}"
+          grep -q "CI_CUSTOM_RULE" "${TARGET}/rules/AGENTS.md"
+          ls "${BASE}"/astra-advisor.AGENTS.backup.*.md >/dev/null
+          ./uninstall.sh "${TARGET}"
+          test ! -e "${TARGET}"
