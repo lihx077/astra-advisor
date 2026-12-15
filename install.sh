@@ -61,20 +61,46 @@ if [[ -z "${NORM_TARGET}" || "${NORM_TARGET}" == "/" || "${NORM_TARGET}" == "${N
   exit 1
 fi
 
-# Bidirectional source repository overlap check using realpath + os.path.samefile (macOS case-insensitive safe)
-"${PY_BIN}" -c "
+check_no_source_overlap() {
+  "${PY_BIN}" -c "
 import os, sys
 repo = os.path.realpath(sys.argv[1])
 target_raw = sys.argv[2]
 target_real = os.path.realpath(target_raw)
+
+def nearest_existing(p):
+    cur = p
+    while cur and not os.path.exists(cur):
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return cur
 
 def same_or_ancestor(a, b):
     a_norm = os.path.normcase(os.path.realpath(a))
     b_norm = os.path.normcase(os.path.realpath(b))
     if a_norm == b_norm or b_norm.startswith(a_norm + os.sep):
         return True
-    if os.path.exists(a) and os.path.exists(b):
-        cur = b
+    # Case-insensitive fallback check even on macOS APFS/HFS+ where normcase is identity
+    if a_norm.lower() == b_norm.lower() or b_norm.lower().startswith(a_norm.lower() + os.sep):
+        # Verify whether nearest existing ancestor shares inode with repo or repo ancestor
+        ne = nearest_existing(b)
+        if os.path.exists(a) and os.path.exists(ne):
+            cur = ne
+            while True:
+                try:
+                    if os.path.samefile(a, cur):
+                        return True
+                except OSError:
+                    pass
+                parent = os.path.dirname(cur)
+                if not parent or parent == cur:
+                    break
+                cur = parent
+    ne_b = nearest_existing(b)
+    if os.path.exists(a) and os.path.exists(ne_b):
+        cur = ne_b
         while True:
             try:
                 if os.path.samefile(a, cur):
@@ -90,7 +116,10 @@ def same_or_ancestor(a, b):
 if same_or_ancestor(repo, target_real) or same_or_ancestor(target_real, repo):
     print(f'Error: refusing target path overlapping source repository: {target_raw}', file=sys.stderr)
     raise SystemExit(1)
-" "${SCRIPT_DIR}" "${NORM_TARGET}"
+" "${SCRIPT_DIR}" "$1"
+}
+
+check_no_source_overlap "${NORM_TARGET}"
 
 check_no_symlink_ancestors() {
   "${PY_BIN}" -c "
@@ -143,28 +172,27 @@ verify_existing_ownership() {
   fi
 }
 
-HAD_EXISTING=0
-if [[ -e "${NORM_TARGET}" ]]; then
-  verify_existing_ownership "${NORM_TARGET}"
-  HAD_EXISTING=1
-fi
-
 PARENT_DIR="$(dirname "${NORM_TARGET}")"
 mkdir -p "${PARENT_DIR}"
 check_no_symlink_ancestors "${PARENT_DIR}"
+check_no_source_overlap "${NORM_TARGET}"
 
-LOCK_DIR="${PARENT_DIR}/.astra-advisor.install.lock"
-LOCK_HELD=0
-LOCK_WAIT=0
-while ! mkdir "${LOCK_DIR}" 2>/dev/null; do
-  LOCK_WAIT=$((LOCK_WAIT + 1))
-  if [[ "${LOCK_WAIT}" -ge 150 ]]; then
-    echo "Error: timed out waiting for exclusive install lock: ${LOCK_DIR}" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
-LOCK_HELD=1
+# Kernel-managed flock on FD 9 (automatically released on process exit/crash, zero stale lock dirs)
+LOCK_FILE="${PARENT_DIR}/.astra-advisor.install.lock"
+exec 9>"${LOCK_FILE}"
+"${PY_BIN}" -c "
+import fcntl, sys, time
+deadline = time.monotonic() + 15.0
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        if time.monotonic() >= deadline:
+            print('Error: timed out waiting for exclusive install lock', file=sys.stderr)
+            raise SystemExit(1)
+        time.sleep(0.1)
+"
 
 NONCE="$("${PY_BIN}" -c "import secrets; print(secrets.token_hex(4))")"
 STAGE_DIR="${PARENT_DIR}/.astra-advisor.staging.${NONCE}"
@@ -180,12 +208,19 @@ cleanup_on_exit() {
     echo "[install] Rolling back previous installation..." >&2
     mv "${BACKUP_DIR}" "${NORM_TARGET}" || true
   fi
-  if [[ "${LOCK_HELD}" == "1" ]]; then
-    rmdir "${LOCK_DIR}" 2>/dev/null || true
-  fi
+  exec 9>&- 2>/dev/null || true
   exit "${rc}"
 }
 trap cleanup_on_exit EXIT
+
+# Full target safety & ownership verification INSIDE exclusive flock
+check_no_symlink_ancestors "${NORM_TARGET}"
+check_no_source_overlap "${NORM_TARGET}"
+HAD_EXISTING=0
+if [[ -e "${NORM_TARGET}" ]]; then
+  verify_existing_ownership "${NORM_TARGET}"
+  HAD_EXISTING=1
+fi
 
 echo "[install] Staging release plugin files..."
 mkdir -p "${STAGE_DIR}"
@@ -205,21 +240,14 @@ for rel in "${REQUIRED_FILES[@]}"; do
   fi
 done
 
-if [[ -e "${NORM_TARGET}" ]]; then
-  HAD_EXISTING=1
-  verify_existing_ownership "${NORM_TARGET}"
-fi
-
 if [[ "${HAD_EXISTING}" == "1" ]]; then
   LEGACY_STATS="${NORM_TARGET}/.usage_stats.jsonl"
   if [[ -f "${LEGACY_STATS}" ]]; then
-    STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/astra-advisor"
-    NEW_STATS="${STATE_DIR}/usage_stats.jsonl"
-    if [[ ! -f "${NEW_STATS}" ]]; then
-      mkdir -p "${STATE_DIR}"
-      cp "${LEGACY_STATS}" "${NEW_STATS}"
-      echo "[install] Migrated legacy usage ledger to: ${NEW_STATS}"
+    if ! "${PY_BIN}" "${STAGE_DIR}/skills/astra-advisor/scripts/ask_astra.py" --migrate-stats-from "${LEGACY_STATS}" >/dev/null; then
+      echo "Error: failed to safely migrate legacy usage stats from ${LEGACY_STATS}; aborting upgrade." >&2
+      exit 1
     fi
+    echo "[install] Safely sanitized & merged legacy usage ledger into user state directory."
   fi
 
   OLD_RULES="${NORM_TARGET}/rules/AGENTS.md"

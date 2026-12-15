@@ -112,26 +112,32 @@ if ($RepoRoot -ieq $NormTarget -or
 
 Assert-NoReparseAncestors -NormalizedPath $NormTarget
 
-$HadExisting = Test-Path -LiteralPath $NormTarget
-if ($HadExisting) {
-    $item = Get-Item -LiteralPath $NormTarget -Force
+$ParentDir = Split-Path -Parent $NormTarget
+if (-not (Test-Path -LiteralPath $ParentDir)) {
+    New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
+}
+Assert-NoReparseAncestors -NormalizedPath $ParentDir
+
+function Assert-ExistingOwnership {
+    param([string]$DirPath)
+    $item = Get-Item -LiteralPath $DirPath -Force
     if (-not $item.PSIsContainer) {
-        throw "Target path exists and is a file, not a plugin directory: $NormTarget"
+        throw "Target path exists and is a file, not a plugin directory: $DirPath"
     }
-    $manifestPath = Join-Path $NormTarget "plugin.json"
-    $markerPath = Join-Path $NormTarget ".astra-advisor-managed"
-    $scriptPath = Join-Path $NormTarget "skills\astra-advisor\scripts\ask_astra.py"
+    $manifestPath = Join-Path $DirPath "plugin.json"
+    $markerPath = Join-Path $DirPath ".astra-advisor-managed"
+    $scriptPath = Join-Path $DirPath "skills\astra-advisor\scripts\ask_astra.py"
 
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-        throw "Refusing to modify non-plugin directory (missing plugin.json): $NormTarget"
+        throw "Refusing to modify non-plugin directory (missing plugin.json): $DirPath"
     }
     try {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
-        throw "Refusing to modify directory with unreadable plugin.json: $NormTarget"
+        throw "Refusing to modify directory with unreadable plugin.json: $DirPath"
     }
     if ($manifest.name -ne "astra-advisor") {
-        throw "Refusing to modify directory owned by another plugin ('$($manifest.name)'): $NormTarget"
+        throw "Refusing to modify directory owned by another plugin ('$($manifest.name)'): $DirPath"
     }
 
     $hasValidMarker = $false
@@ -145,16 +151,10 @@ if ($HadExisting) {
         if ($MigrateLegacy -and (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
             Write-Host "[install] Migrating pre-marker legacy installation (-MigrateLegacy)..." -ForegroundColor Yellow
         } else {
-            throw "Refusing to overwrite directory without valid .astra-advisor-managed marker (pass -MigrateLegacy only for pre-marker installs): $NormTarget"
+            throw "Refusing to overwrite directory without valid .astra-advisor-managed marker (pass -MigrateLegacy only for pre-marker installs): $DirPath"
         }
     }
 }
-
-$ParentDir = Split-Path -Parent $NormTarget
-if (-not (Test-Path -LiteralPath $ParentDir)) {
-    New-Item -ItemType Directory -Path $ParentDir -Force | Out-Null
-}
-Assert-NoReparseAncestors -NormalizedPath $ParentDir
 
 $LockPath = Join-Path $ParentDir ".astra-advisor.install.lock"
 $LockStream = $null
@@ -176,8 +176,13 @@ $StageDir = Join-Path $ParentDir ".astra-advisor.staging.$nonce"
 $BackupDir = Join-Path $ParentDir ".astra-advisor.backup.$nonce"
 
 try {
-    # Re-check existing target inside exclusive lock
+    # Full target safety & ownership verification INSIDE exclusive install lock
+    Assert-NoReparseAncestors -NormalizedPath $NormTarget
     $HadExisting = Test-Path -LiteralPath $NormTarget
+    if ($HadExisting) {
+        Assert-ExistingOwnership -DirPath $NormTarget
+    }
+
     Write-Host "[install] Staging release plugin files..." -ForegroundColor Cyan
     New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
     foreach ($rel in $ReleaseFiles) {
@@ -199,17 +204,15 @@ try {
     }
 
     if ($HadExisting) {
-        # Migrate legacy in-plugin usage stats ledger to dedicated user state directory before replacing
+        # Locked, sanitized, idempotent merge of legacy in-plugin usage stats before replacing target
         $legacyStats = Join-Path $NormTarget ".usage_stats.jsonl"
         if (Test-Path -LiteralPath $legacyStats -PathType Leaf) {
-            $stateBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE "AppData\Local" }
-            $stateDir = Join-Path $stateBase "astra-advisor"
-            $newStats = Join-Path $stateDir "usage_stats.jsonl"
-            if (-not (Test-Path -LiteralPath $newStats -PathType Leaf)) {
-                New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
-                Copy-Item -LiteralPath $legacyStats -Destination $newStats -Force
-                Write-Host "[install] Migrated legacy usage ledger to: $newStats" -ForegroundColor Yellow
+            $stagedScript = Join-Path $StageDir "skills\astra-advisor\scripts\ask_astra.py"
+            & $PythonBin $stagedScript --migrate-stats-from $legacyStats | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to safely migrate legacy usage stats ledger from $legacyStats; aborting upgrade to preserve history."
             }
+            Write-Host "[install] Safely sanitized & merged legacy usage ledger into user state directory." -ForegroundColor Yellow
         }
 
         $oldRules = Join-Path $NormTarget "rules\AGENTS.md"

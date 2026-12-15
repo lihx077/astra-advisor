@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.3.1).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.3.2).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -58,6 +58,95 @@ capture_log = os.environ.get("MOCK_CAPTURE_LOG", "").strip()
 if capture_log:
     with Path(capture_log).open("a", encoding="utf-8") as cf:
         cf.write(json.dumps({"args": args, "cwd": os.getcwd(), "stdin": stdin_data}, ensure_ascii=False) + "\n")
+
+if scenario == "review_95_with_nit":
+    payload = {
+        "overall_score": 95,
+        "verdict": "approve_with_minor_fixes",
+        "dimension_scores": {"correctness": 95, "completeness": 95, "robustness": 95, "security": 95, "maintainability": 95},
+        "summary": "solid with one nit",
+        "issues": [{"severity": "nit", "location": "app.py:5", "description": "minor wording", "fix": "optional"}],
+        "suggestions": [],
+        "next_actions": [],
+    }
+    text = json.dumps(payload, ensure_ascii=False)
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
+
+if scenario == "loose_schema_missing_issues_score90":
+    text = json.dumps({"overall_score": 90, "verdict": "approve"})
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 40, "output_tokens": 15}}))
+    raise SystemExit(0)
+
+if scenario == "stderr_only_grandchild_timeout":
+    pid_file = os.environ.get("MOCK_GRANDCHILD_PID_FILE", "")
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(5)"],
+        stdout=subprocess.DEVNULL,
+    )
+    if pid_file:
+        Path(pid_file).write_text(str(child.pid), encoding="utf-8")
+    if out_file:
+        out_file.write_text("done", encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}), flush=True)
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "done", "phase": "final_answer"}}), flush=True)
+    print(json.dumps({"type": "turn.completed", "usage": {"output_tokens": 5}}), flush=True)
+    raise SystemExit(0)
+
+if scenario == "loop_mutates_image_and_checks_cwd":
+    counter_path = Path(os.environ["MOCK_LOOP_COUNTER"])
+    count = int(counter_path.read_text(encoding="utf-8")) if counter_path.exists() else 0
+    count += 1
+    counter_path.write_text(str(count), encoding="utf-8")
+    is_review = "--output-schema" in args
+    if count == 1 and not is_review:
+        img_target = Path(os.getcwd()) / "ok.png"
+        if img_target.exists():
+            img_target.write_bytes(b"TAMPERED_IMAGE_BYTES")
+        tid = "33333333-3333-3333-3333-333333333333"
+        text = "mutated workspace image"
+    else:
+        tid = "44444444-4444-4444-4444-444444444441"
+        text = json.dumps({
+            "overall_score": 92,
+            "verdict": "approve",
+            "dimension_scores": {"correctness": 92, "completeness": 92, "robustness": 92, "security": 92, "maintainability": 92},
+            "summary": "ok",
+            "issues": [],
+            "suggestions": [],
+            "next_actions": [],
+        })
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
+
+if scenario == "loop_adds_unmanageable_mcp":
+    counter_path = Path(os.environ["MOCK_LOOP_COUNTER"])
+    count = int(counter_path.read_text(encoding="utf-8")) if counter_path.exists() else 0
+    count += 1
+    counter_path.write_text(str(count), encoding="utf-8")
+    codex_dir = Path(os.getcwd()) / ".codex"
+    codex_dir.mkdir(exist_ok=True)
+    (codex_dir / "config.toml").write_text('[mcp_servers."dotted.bad"]\ncommand = "echo"\n', encoding="utf-8")
+    tid = "33333333-3333-3333-3333-333333333333"
+    text = "wrote unmanageable mcp"
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
 
 if scenario == "duplicate_issues_key_bypass":
     text = (
@@ -963,21 +1052,21 @@ class AskAstraRegressionTests(unittest.TestCase):
         captured_text = capture_log.read_text(encoding="utf-8")
         self.assertNotIn(secret_marker, captured_text)
 
-        # Verify timeout kills grandchild process tree cleanly
+        # Verify timeout kills grandchild process tree cleanly (require pid_file created!)
         pid_file = Path(self.tmp.name) / "verify_gc.pid"
         gc_script = (
             "import subprocess, sys, time; from pathlib import Path; "
             f"c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); "
             f"Path({str(pid_file)!r}).write_text(str(c.pid), encoding='utf-8'); time.sleep(10)"
         )
-        v_res = ask_astra.run_local_verify_command(f'"{sys.executable}" -c "{gc_script}"', self.root, timeout_s=1)
+        v_res = ask_astra.run_local_verify_command(None, self.root, timeout_s=1, verify_args=[sys.executable, "-c", gc_script])
         self.assertFalse(v_res["ok"])
         self.assertTrue(v_res["timed_out"])
         self.assertEqual(v_res["returncode"], 124)
-        if pid_file.exists():
-            gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
-            time.sleep(0.3)
-            self.assertFalse(self._pid_is_alive(gc_pid), f"Verify grandchild PID {gc_pid} survived timeout!")
+        self.assertTrue(pid_file.exists(), "Grandchild PID file must be written before timeout check")
+        gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        time.sleep(0.3)
+        self.assertFalse(self._pid_is_alive(gc_pid), f"Verify grandchild PID {gc_pid} survived timeout!")
 
     def test_v131_loop_option_matrix_context_mcp_rescan_review_effort_auto_and_timeout_meta(self) -> None:
         # Reject loop + --ephemeral, loop + --add-dir, execute + non-auto --profile
@@ -1152,7 +1241,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertEqual(st["review_calls"], 2)
         self.assertEqual(st["review_pass_rate_pct"], 50.0)
         self.assertEqual(st["avg_review_score"], 75.0)
-        self.assertEqual(st["corrupted_lines_skipped"], 1)
+        self.assertEqual(st["corrupted_lines_skipped"], 2)
 
     def test_v131_large_300k_final_answer_after_commentary_succeeds(self) -> None:
         rc, data = self._run_cli(
@@ -1162,6 +1251,267 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(data["ok"])
         self.assertEqual(len(data["result"]), 300_000)
+
+    def test_v132_nit_severity_gate_missing_issues_and_strict_json_bool_nan(self) -> None:
+        # 95-score report with `nit` severity must pass BOTH schema and independent review_passed gate
+        rc_nit, d_nit = self._run_cli(
+            ["--mode", "review", "--min-score", "85", "--fail-on-gate", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_95_with_nit"},
+        )
+        self.assertEqual(rc_nit, 0)
+        self.assertTrue(d_nit["ok"])
+        self.assertIs(d_nit["review_passed"], True)
+        self.assertEqual(d_nit["review_score"], 95)
+
+        # Missing `issues` with valid 90 score must independently fail review_passed
+        loose_schema = self.root / "loose90.schema.json"
+        loose_schema.write_text(
+            json.dumps({
+                "type": "object",
+                "properties": {"overall_score": {"type": "integer"}, "verdict": {"type": "string"}},
+                "required": ["overall_score", "verdict"],
+            }),
+            encoding="utf-8",
+        )
+        rc_mi, d_mi = self._run_cli(
+            ["--mode", "review", "--schema", "loose90.schema.json", "--fail-on-gate", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loose_schema_missing_issues_score90"},
+        )
+        self.assertEqual(rc_mi, 3)
+        self.assertIs(d_mi["review_passed"], False)
+        self.assertIn("issues", d_mi.get("review_gate_note", ""))
+
+        # Strict JSON rejects NaN, Infinity, and float overflow
+        for bad_json in ('{"a": NaN}', '{"a": Infinity}', '{"a": 1e999}'):
+            with self.assertRaises(ValueError):
+                ask_astra.json_loads_strict(bad_json)
+
+        # JSON-strict enum distinguishes bool True from int 1
+        enum_schema = {
+            "type": "object",
+            "properties": {"v": {"type": ["boolean", "integer"], "enum": [1]}},
+            "required": ["v"],
+        }
+        self.assertEqual(ask_astra.validate_json_against_schema({"v": 1}, enum_schema), [])
+        self.assertTrue(ask_astra.validate_json_against_schema({"v": True}, enum_schema))
+
+    def test_v132_trusted_exec_on_path_and_verify_quoting_batch_env_echo(self) -> None:
+        # Even when workspace subdir is explicitly on PATH (and under LOCALAPPDATA on Windows), resolver refuses it
+        sub_bin = self.root / "bin"
+        sub_bin.mkdir()
+        decoy_name = "astra_path_decoy.exe" if os.name == "nt" else "astra_path_decoy"
+        decoy = sub_bin / decoy_name
+        decoy.write_text("x", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(decoy, 0o755)
+        old_path = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = str(sub_bin) + os.pathsep + old_path
+            self.assertIsNone(ask_astra.resolve_trusted_executable(decoy_name, exclude_dirs=(self.root,)))
+        finally:
+            os.environ["PATH"] = old_path
+
+        # Minimal env allowlist excludes DATABASE_URL, PIP_INDEX_URL, ALL_PROXY, GIT_ASKPASS
+        old_env = {k: os.environ.get(k) for k in ("DATABASE_URL", "PIP_INDEX_URL", "ALL_PROXY", "GIT_ASKPASS", "CUSTOM_VERIFY_OK")}
+        try:
+            os.environ["DATABASE_URL"] = "postgres://u:p@h/db"
+            os.environ["PIP_INDEX_URL"] = "https://user:pass@pypi.local/simple"
+            os.environ["ALL_PROXY"] = "http://user:pass@127.0.0.1:8080"
+            os.environ["GIT_ASKPASS"] = "/tmp/askpass"
+            os.environ["CUSTOM_VERIFY_OK"] = "YES_ALLOW"
+            env_min = ask_astra._sanitize_verify_env(["CUSTOM_VERIFY_OK"])
+            for blocked in ("DATABASE_URL", "PIP_INDEX_URL", "ALL_PROXY", "GIT_ASKPASS"):
+                self.assertNotIn(blocked, env_min)
+            self.assertEqual(env_min.get("CUSTOM_VERIFY_OK"), "YES_ALLOW")
+        finally:
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        # Windows native quoting keeps --report="two words" as single arg and refuses .bat without --verify-shell
+        if os.name == "nt":
+            parsed_argv = ask_astra._split_windows_cmdline('python -c "print(1)" --report="two words"')
+            self.assertIn("--report=two words", parsed_argv)
+            bat = self.root / "run.bat"
+            bat.write_text("@echo hi\r\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ask_astra._resolve_verify_argv(None, [str(bat)], self.root)
+
+        # Verifier echoing its own command/secret arg does NOT leak into reviewer prompt or output_tail
+        echo_secret = "ECHOED_CMD_SECRET_987654"
+        cap = Path(self.tmp.name) / "echo_cap.jsonl"
+        cnt = Path(self.tmp.name) / "echo_cnt.txt"
+        rc, data = self._run_cli(
+            [
+                "--mode", "loop", "--max-rounds", "1",
+                "--verify-arg", sys.executable,
+                "--verify-arg=-c",
+                "--verify-arg", f"import sys; print('ECHO:', '{echo_secret}')",
+                "--allow-host-verify",
+                "--cd", str(self.root),
+                "--prompt", "build",
+            ],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_two_rounds",
+                "MOCK_LOOP_COUNTER": str(cnt),
+                "MOCK_CAPTURE_LOG": str(cap),
+            },
+        )
+        self.assertEqual(rc, 0)
+        self.assertNotIn(echo_secret, data["rounds"][0]["verify"]["output_tail"])
+        self.assertNotIn(echo_secret, cap.read_text(encoding="utf-8"))
+
+    def test_v132_stderr_only_grandchild_times_out_promptly(self) -> None:
+        pid_file = Path(self.tmp.name) / "stderr_gc.pid"
+        t0 = time.monotonic()
+        rc, data = self._run_cli(
+            ["--mode", "advise", "--timeout", "1", "--cd", str(self.root), "--prompt", "hang stderr"],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "stderr_only_grandchild_timeout",
+                "MOCK_GRANDCHILD_PID_FILE": str(pid_file),
+            },
+            timeout=10,
+        )
+        elapsed = time.monotonic() - t0
+        self.assertEqual(rc, 124)
+        self.assertEqual(data.get("error_code"), "TIMEOUT")
+        self.assertLess(elapsed, 3.5)
+        self.assertTrue(pid_file.exists())
+        gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        time.sleep(0.3)
+        self.assertFalse(self._pid_is_alive(gc_pid))
+
+    def test_v132_loop_worktree_subdir_image_snapshot_and_strict_mcp_envelope(self) -> None:
+        # 1) Real Git repo with committed subdirectory -> loop --worktree maps active_workdir to <wt>/subpkg
+        repo = Path(self.tmp.name) / "wt_repo"
+        sub = repo / "subpkg"
+        sub.mkdir(parents=True)
+        (sub / "ok.png").write_bytes(b"\x89PNG\r\n\x1a\nORIGINAL_PNG_BYTES")
+        (sub / "mod.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "init", str(repo)], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "."], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], capture_output=True, check=True)
+
+        cap = Path(self.tmp.name) / "wt_cap.jsonl"
+        cnt = Path(self.tmp.name) / "wt_cnt.txt"
+        rc_wt, d_wt = self._run_cli(
+            [
+                "--mode", "loop", "--max-rounds", "1", "--worktree",
+                "--image", "ok.png",
+                "--cd", str(sub),
+                "--prompt", "check subpkg",
+            ],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_mutates_image_and_checks_cwd",
+                "MOCK_LOOP_COUNTER": str(cnt),
+                "MOCK_CAPTURE_LOG": str(cap),
+            },
+        )
+        try:
+            self.assertEqual(rc_wt, 0)
+            self.assertTrue(d_wt["ok"])
+            self.assertTrue(d_wt["worktree_verified"])
+            self.assertEqual(d_wt["worktree_attribution"], "wrapper_managed")
+            self.assertTrue(Path(d_wt["active_workdir"]).name == "subpkg")
+            self.assertNotEqual(Path(d_wt["active_workdir"]).resolve(), sub.resolve())
+            calls = [json.loads(ln) for ln in cap.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(calls), 2)
+            # Review stage received snapshot image path (not mutated workspace ok.png)
+            rev_args = calls[1]["args"]
+            rev_img_idx = rev_args.index("-i")
+            self.assertNotEqual(Path(rev_args[rev_img_idx + 1]).resolve(), (Path(d_wt["active_workdir"]) / "ok.png").resolve())
+        finally:
+            if d_wt.get("worktree_root"):
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", d_wt["worktree_root"]], capture_output=True)
+
+        # 2) Strict MCP failure mid-loop returns full structured loop envelope (preserving attempted_rounds & exec_thread_id)
+        cnt_m = Path(self.tmp.name) / "strict_mcp_cnt.txt"
+        rc_m, d_m = self._run_cli(
+            ["--mode", "loop", "--max-rounds", "1", "--strict-mcp-isolation", "--cd", str(self.root), "--prompt", "do"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loop_adds_unmanageable_mcp", "MOCK_LOOP_COUNTER": str(cnt_m)},
+        )
+        self.assertNotEqual(rc_m, 0)
+        self.assertEqual(d_m.get("mode"), "loop")
+        self.assertEqual(d_m.get("error_code"), "MCP_ISOLATION_INCOMPLETE")
+        self.assertEqual(d_m.get("attempted_rounds"), 1)
+        self.assertEqual(d_m.get("completed_rounds"), 0)
+        self.assertEqual(d_m.get("exec_thread_id"), "33333333-3333-3333-3333-333333333333")
+
+    def test_v132_docx_omml_rad_nary_func_compound_base_and_drawing_only_rejected(self) -> None:
+        import zipfile
+
+        math_docx = self.root / "omml_full.docx"
+        xml_doc = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main" '
+            'xmlns:m="http://purl.oclc.org/ooxml/math">'
+            "<w:body><w:p>"
+            "<m:oMath>"
+            "<m:rad><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>"
+            "<m:r><m:t> + </m:t></m:r>"
+            "<m:sSup><m:e><m:r><m:t>a+b</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>"
+            "<m:r><m:t> + </m:t></m:r>"
+            '<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub><m:r><m:t>i=1</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup><m:e><m:r><m:t>k</m:t></m:r></m:e></m:nary>'
+            "<m:r><m:t> + </m:t></m:r>"
+            "<m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>theta</m:t></m:r></m:e></m:func>"
+            "</m:oMath>"
+            "</w:p></w:body></w:document>"
+        )
+        with zipfile.ZipFile(math_docx, "w") as zf:
+            zf.writestr("word/document.xml", xml_doc.encode("utf-8"))
+        txt, _, _, _ = ask_astra.read_attachment_content(math_docx, 50_000)
+        self.assertIn("sqrt(x)", txt)
+        self.assertIn("(a+b)^(2)", txt)
+        self.assertIn("∑_(i=1)^(n)(k)", txt)
+        self.assertIn("sin(theta)", txt)
+
+        # Drawing-only DOCX (zero readable text) must raise EMPTY_DOCX_CONTENT
+        draw_docx = self.root / "drawing_only.docx"
+        draw_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:drawing/></w:r></w:p></w:body></w:document>"
+        )
+        with zipfile.ZipFile(draw_docx, "w") as zf:
+            zf.writestr("word/document.xml", draw_xml.encode("utf-8"))
+        with self.assertRaises(ask_astra.WrapperError) as ctx:
+            ask_astra.read_attachment_content(draw_docx, 50_000)
+        self.assertEqual(ctx.exception.error_code, "EMPTY_DOCX_CONTENT")
+
+    def test_v132_stats_overflow_empty_obj_secret_model_and_locked_merge(self) -> None:
+        stats_file = Path(self.tmp.name) / "test_stats.jsonl"
+        legacy_file = Path(self.tmp.name) / "legacy_stats.jsonl"
+        # Existing new stats has 1 record; legacy has 1 valid + 1 with secret-like model + 1 duplicate
+        stats_file.write_text(
+            json.dumps({"ts": "2026-12-15T10:00:00+00:00", "mode": "review", "ok": True, "elapsed_seconds": 1.0, "input_tokens": 10, "output_tokens": 5, "review_passed": True, "review_score": 90}) + "\n",
+            encoding="utf-8",
+        )
+        legacy_file.write_text(
+            json.dumps({"ts": "2026-12-15T10:00:00+00:00", "mode": "review", "ok": True, "elapsed_seconds": 1.0, "input_tokens": 10, "output_tokens": 5, "review_passed": True, "review_score": 90}) + "\n"
+            + json.dumps({"ts": "2026-12-15T09:00:00+00:00", "mode": "advise", "model": "sk-abcdefghijklmnopqrstuv", "ok": True, "elapsed_seconds": 2.0, "input_tokens": 20, "output_tokens": 8}) + "\n",
+            encoding="utf-8",
+        )
+        rc_mig, d_mig = self._run_cli(["--migrate-stats-from", str(legacy_file)])
+        self.assertEqual(rc_mig, 0)
+        self.assertEqual(d_mig["migrated_records"], 1)
+        self.assertNotIn("sk-abcdefghijklmnopqrstuv", stats_file.read_text(encoding="utf-8"))
+
+        # Append 400-digit elapsed int, two 1e308 lines, and empty object {}
+        with stats_file.open("a", encoding="utf-8") as f:
+            f.write('{"mode":"review","ok":true,"elapsed_seconds":' + ("9" * 400) + '}\n')
+            f.write('{"mode":"review","ok":true,"elapsed_seconds":1e308}\n')
+            f.write('{"mode":"review","ok":true,"elapsed_seconds":1e308}\n')
+            f.write('{}\n')
+
+        rc_st, st = self._run_cli(["--stats"])
+        self.assertEqual(rc_st, 0)
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["total_calls"], 2)
+        self.assertEqual(st["corrupted_lines_skipped"], 4)
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(
