@@ -9,9 +9,9 @@ description: >-
   how to execute when stuck, or delegating bounded coding/refactoring/testing work.
 ---
 
-# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.0）
+# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.1）
 
-本 Skill 通过内置包装脚本 [ask_astra.py](./scripts/ask_astra.py) 稳定调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接消耗本地 Codex 额度），自带实时 `stderr` 进度流、质量门禁（区分 `ok` 与 `review_passed`）、专项评审模板（`--profile`）、零依赖 `.docx` 报告直读、`--stats` 脱敏用量统计、敏感文件拦截、跨机器动态 MCP 隔离、Git Worktree 追踪、进程树清理与原子写入保护。
+本 Skill 通过内置包装脚本 [ask_astra.py](./scripts/ask_astra.py) 稳定调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接消耗本地 Codex 额度），自带实时 `stderr` 进度流、独立质量门禁（区分 `ok` 与 `review_passed`，拦截重复 JSON 键与非法契约，可选 `--fail-on-gate`）、专项评审模板（`--profile`）、零依赖 `.docx` 报告直读（含 Strict OOXML、内容控件、表格与 OMML 公式）、独立状态目录脱敏统计（`--stats`）、可信可执行路径解析、敏感文件拦截、跨机器动态 MCP 隔离、Worktree 归属验证、进程树清理与原子写入保护。
 
 脚本路径（跨平台）：
 - **Windows (PowerShell)**: `python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py"`
@@ -31,14 +31,14 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
 
 | 模式 (`--mode`) | 用途 | 默认推理强度 | 沙箱策略 | 默认输出与门禁 | 会话持久化 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `review` | 代码/方案/**设计报告/IC 实验报告/论文**审阅与 0–100 五维打分（支持 `--profile` 与 `.docx`） | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 强校验 JSON + `review_passed`（禁止含 `critical` 通过） | 否（加 `--persist` 可续聊） |
+| `review` | 代码/方案/**设计报告/IC 实验报告/论文**审阅与 0–100 五维打分（支持 `--profile`、`.docx`、可选 `--fail-on-gate`） | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 强校验 JSON（拒重复键）+ `review_passed` 门禁 | 否（加 `--persist` 可续聊） |
 | `advise` | 提出意见、架构权衡、第二视角（支持 `--profile`） | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 中文建议（`--structured` 可 JSON） | 否（`--persist` 可保留） |
 | `unblock` | 卡壳破局、根因诊断、询问怎么执行 | **`ultra`** | **强制 `read-only`** | 强校验执行步骤 JSON | 否（`--persist` 可保留） |
 | `git-review` | 原生 `codex exec review` 审 Git diff/commit | `xhigh`（`--strict` 升 `ultra`） | **强制 `read-only`** | 原生自由格式审查结论 | 否（`--persist` 可保留） |
-| `execute` | **可执行子代理**：直接改代码/写测试/跑验证 | `xhigh`（`--strict` 升 `ultra`） | 默认 **`workspace-write`** | 改动与验证汇报 | **是**（强校验 `thread_id`） |
-| `fork` | 从已有 `thread_id` 分叉新子代理（支持 `--worktree`） | `xhigh`（`--strict` 升 `ultra`） | 默认 **`workspace-write`** | 分叉改动汇报 + `worktree_path` | **是**（校验新旧 `thread_id` 不同） |
+| `execute` | **可执行子代理**：直接改代码/写测试/跑验证（支持 `--add-dir`） | `xhigh`（`--strict` 升 `ultra`） | 默认 **`workspace-write`** | 改动与验证汇报 | **是**（强校验 `thread_id`） |
+| `fork` | 从已有 `thread_id` 分叉新子代理（支持 `--worktree`） | `xhigh`（`--strict` 升 `ultra`） | 默认 **`workspace-write`** | 分叉改动汇报 + 经核验 `worktree_path` | **是**（校验新旧 `thread_id` 不同） |
 | `resume` | 多轮续接既有 `thread_id` 连续追问或返工 | `xhigh`（`--strict` 升 `ultra`） | **默认 `read-only`**（写需 `--sandbox workspace-write` / `--inherit-sandbox`） | 续接回复 | 是（UUID 严格核对 `thread_id`） |
-| `loop` | **受控自动闭环**：执行 → 本地验证 → 独立审查 → 续接返工 | `xhigh`（`--strict` / `--review-effort`） | 默认 **`workspace-write`**（审查阶段强制 `read-only`） | 每轮明细 + `loop_passed` + `final_score`（上限 3 轮） | **是**（保留 `exec_thread_id`） |
+| `loop` | **受控自动闭环**：执行 → 可选宿主验证（`--verify-cmd --allow-host-verify`）→ 独立审查 → 续接返工 | `xhigh`（`--strict` / `--review-effort`） | 默认 **`workspace-write`**（审查阶段强制 `read-only`） | 每轮明细 + `loop_passed` + `final_score`（上限 3 轮，支持 `--worktree` 与 `--fail-on-gate`） | **强制持久化**（禁止 `--ephemeral`） |
 
 ## 常用调用范式
 
@@ -56,26 +56,29 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
   --prompt "请按 IC 实验报告标准严格审阅这份文档，核对公式推导、物理量单位、仿真参数与结论一致性并打分。"
 ```
 
-### 2. 受控自动“执行 → 验证 → 独立审查 → 返工”闭环（`loop`）
+### 2. 受控自动“执行 → 授权验证 → 独立审查 → 返工”闭环（`loop`）
 
 ```powershell
+# 注意：--verify-cmd 会在宿主机脱离 Codex 沙箱运行，仅在可信仓库传 --allow-host-verify（默认 shell=False，需 shell 管道再加 --verify-shell）
 python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py" `
-  --mode loop --max-rounds 2 --min-score 85 `
-  --verify-cmd "python -m unittest" `
+  --mode loop --max-rounds 2 --min-score 85 --fail-on-gate `
+  --verify-cmd "python -m unittest discover -s tests" --allow-host-verify `
   --cd "<项目目录>" `
   --prompt "实现并完善 parser 模块的边界处理和单元测试。"
 ```
 
-### 3. 方案评审 / 卡壳求助
+### 3. 方案评审 / 卡壳求助（文档与日志通过 `--context-file` 被动封装）
 
 ```powershell
-# 方案建议
+# 方案建议（原始文档放 --context-file 保留防注入封装）
 python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py" `
-  --mode advise --profile plan --cd "<项目目录>" --prompt-file "design.md"
+  --mode advise --profile plan --cd "<项目目录>" `
+  --context-file "design.md" --prompt "请评估该设计方案的架构权衡与潜在风险。"
 
 # 卡壳破局（自动 ultra）
 python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py" `
-  --mode unblock --cd "<项目目录>" --prompt-file "error_context.md"
+  --mode unblock --cd "<项目目录>" `
+  --context-file "error_context.txt" --prompt "请结合附件中的脱敏报错日志给出具体破局执行步骤。"
 ```
 
 ### 4. 子代理执行、多轮续接与 Worktree 分叉
@@ -105,4 +108,4 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
   - `ASTRA_ADVISOR_EFFORT`（默认 `xhigh`）
   - `ASTRA_ADVISOR_STRICT_EFFORT`（默认 `ultra`）
   - `ASTRA_ADVISOR_TIMEOUT`（默认 `1800`）
-  - `ASTRA_ADVISOR_STATS_FILE`（可选，自定义用量统计账本路径；传 `--no-stats` 可跳过单次记录）
+  - `ASTRA_ADVISOR_STATS_FILE`（可选，自定义用量统计账本路径；默认位于独立用户状态目录 `%LOCALAPPDATA%\astra-advisor\usage_stats.jsonl` 或 `~/.local/state/astra-advisor/usage_stats.jsonl`，升级插件不会丢失；传 `--no-stats` 可跳过单次记录）

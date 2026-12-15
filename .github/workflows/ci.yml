@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.13"]
+        python-version: ["3.10", "3.11", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -48,10 +48,14 @@ jobs:
           if (-not $rejectedUninstall) { throw "Expected uninstall.ps1 to reject non-plugin directory" }
           if (-not (Test-Path -LiteralPath (Join-Path $nonPlugin "keep.txt"))) { throw "Unrelated file was deleted on uninstall!" }
 
-          $rejectedSource = $false
-          try { .\uninstall.ps1 -TargetDir (Join-Path $PWD "plugin") | Out-Null } catch { $rejectedSource = $true }
-          if (-not $rejectedSource) { throw "Expected uninstall.ps1 to reject source plugin/ directory" }
+          $sourceErr = ""
+          try { .\uninstall.ps1 -TargetDir (Join-Path $PWD "plugin") -AllowLegacy | Out-Null } catch { $sourceErr = $_.Exception.Message }
+          if ($sourceErr -notmatch "overlapping source repository") { throw "Expected uninstall.ps1 to reject source plugin/ specifically for overlap (got: $sourceErr)" }
           if (-not (Test-Path -LiteralPath (Join-Path $PWD "plugin\plugin.json"))) { throw "Source plugin/ was damaged!" }
+
+          $installSrcErr = ""
+          try { .\install.ps1 -TargetDir (Join-Path $PWD "plugin") -MigrateLegacy -SkipDoctor | Out-Null } catch { $installSrcErr = $_.Exception.Message }
+          if ($installSrcErr -notmatch "overlapping source repository") { throw "Expected install.ps1 to reject source plugin/ specifically for overlap (got: $installSrcErr)" }
 
           $target = Join-Path $base "astra-advisor"
           .\install.ps1 -TargetDir $target -SkipDoctor
@@ -90,10 +94,12 @@ jobs:
           fi
           test -f "${NON_PLUGIN}/keep.txt"
 
-          if ./uninstall.sh "${PWD}/plugin"; then
-            echo "Expected uninstall.sh to reject source plugin/ directory" >&2
-            exit 1
-          fi
+          SRC_UNINST_OUT="$(ALLOW_LEGACY=1 ./uninstall.sh "${PWD}/plugin" 2>&1 || true)"
+          echo "${SRC_UNINST_OUT}" | grep -q "overlapping source repository"
+          test -f "${PWD}/plugin/plugin.json"
+
+          SRC_INST_OUT="$(SKIP_DOCTOR=1 MIGRATE_LEGACY=1 ./install.sh "${PWD}/plugin" 2>&1 || true)"
+          echo "${SRC_INST_OUT}" | grep -q "overlapping source repository"
           test -f "${PWD}/plugin/plugin.json"
 
           SKIP_DOCTOR=1 ./install.sh "${TARGET}"

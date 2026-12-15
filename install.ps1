@@ -65,6 +65,16 @@ function Find-Python310Plus {
 
 $RepoRoot = Get-NormalizedFullPath $PSScriptRoot
 $SourcePluginDir = Join-Path $RepoRoot "plugin"
+$ReleaseFiles = @(
+    "plugin.json",
+    "README.md",
+    "rules\AGENTS.md",
+    "skills\astra-advisor\SKILL.md",
+    "skills\astra-advisor\scripts\ask_astra.py",
+    "skills\astra-advisor\scripts\test_ask_astra.py",
+    "skills\astra-advisor\scripts\schemas\review_score.schema.json",
+    "skills\astra-advisor\scripts\schemas\advise_unblock.schema.json"
+)
 $RequiredRelFiles = @(
     "plugin.json",
     "rules\AGENTS.md",
@@ -146,15 +156,40 @@ if (-not (Test-Path -LiteralPath $ParentDir)) {
 }
 Assert-NoReparseAncestors -NormalizedPath $ParentDir
 
+$LockPath = Join-Path $ParentDir ".astra-advisor.install.lock"
+$LockStream = $null
+$lockDeadline = [DateTime]::UtcNow.AddSeconds(15)
+while ($true) {
+    try {
+        $LockStream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        break
+    } catch {
+        if ([DateTime]::UtcNow -ge $lockDeadline) {
+            throw "Timed out waiting for exclusive install lock: $LockPath"
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 $nonce = [System.Guid]::NewGuid().ToString("N").Substring(0, 8)
 $StageDir = Join-Path $ParentDir ".astra-advisor.staging.$nonce"
 $BackupDir = Join-Path $ParentDir ".astra-advisor.backup.$nonce"
 
 try {
-    Write-Host "[install] Staging plugin files..." -ForegroundColor Cyan
-    Copy-Item -LiteralPath $SourcePluginDir -Destination $StageDir -Recurse -Force
-    Get-ChildItem -LiteralPath $StageDir -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+    # Re-check existing target inside exclusive lock
+    $HadExisting = Test-Path -LiteralPath $NormTarget
+    Write-Host "[install] Staging release plugin files..." -ForegroundColor Cyan
+    New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
+    foreach ($rel in $ReleaseFiles) {
+        $srcFile = Join-Path $SourcePluginDir $rel
+        if (-not (Test-Path -LiteralPath $srcFile -PathType Leaf)) { continue }
+        $dstFile = Join-Path $StageDir $rel
+        $dstParent = Split-Path -Parent $dstFile
+        if (-not (Test-Path -LiteralPath $dstParent)) {
+            New-Item -ItemType Directory -Path $dstParent -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
+    }
     Set-Content -LiteralPath (Join-Path $StageDir ".astra-advisor-managed") -Value "managed-by=astra-advisor-installer" -Encoding UTF8
 
     foreach ($rel in $RequiredRelFiles) {
@@ -164,6 +199,19 @@ try {
     }
 
     if ($HadExisting) {
+        # Migrate legacy in-plugin usage stats ledger to dedicated user state directory before replacing
+        $legacyStats = Join-Path $NormTarget ".usage_stats.jsonl"
+        if (Test-Path -LiteralPath $legacyStats -PathType Leaf) {
+            $stateBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE "AppData\Local" }
+            $stateDir = Join-Path $stateBase "astra-advisor"
+            $newStats = Join-Path $stateDir "usage_stats.jsonl"
+            if (-not (Test-Path -LiteralPath $newStats -PathType Leaf)) {
+                New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+                Copy-Item -LiteralPath $legacyStats -Destination $newStats -Force
+                Write-Host "[install] Migrated legacy usage ledger to: $newStats" -ForegroundColor Yellow
+            }
+        }
+
         $oldRules = Join-Path $NormTarget "rules\AGENTS.md"
         $newRules = Join-Path $StageDir "rules\AGENTS.md"
         if ((Test-Path -LiteralPath $oldRules -PathType Leaf) -and (Test-Path -LiteralPath $newRules -PathType Leaf)) {
@@ -171,7 +219,7 @@ try {
             $newHash = (Get-FileHash -LiteralPath $newRules -Algorithm SHA256).Hash
             if ($oldHash -ne $newHash) {
                 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-                $rulesBak = Join-Path $ParentDir "astra-advisor.AGENTS.backup.$stamp.md"
+                $rulesBak = Join-Path $ParentDir "astra-advisor.AGENTS.backup.$stamp.$nonce.md"
                 Copy-Item -LiteralPath $oldRules -Destination $rulesBak -Force
                 if ($PreserveRules) {
                     Copy-Item -LiteralPath $oldRules -Destination $newRules -Force
@@ -203,6 +251,11 @@ try {
         Move-Item -LiteralPath $BackupDir -Destination $NormTarget -Force
     }
     throw
+} finally {
+    if ($null -ne $LockStream) {
+        $LockStream.Dispose()
+    }
+    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "[install] Plugin files installed successfully at: $NormTarget" -ForegroundColor Green

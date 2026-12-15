@@ -19,11 +19,36 @@ if [[ -z "${NORM_TARGET}" || "${NORM_TARGET}" == "/" || "${NORM_TARGET}" == "${N
   exit 1
 fi
 
-# Bidirectional source repository overlap check (blocks repo root, ancestors, AND descendants like plugin/)
-if [[ "${SCRIPT_DIR}" == "${NORM_TARGET}" || "${SCRIPT_DIR}" == "${NORM_TARGET}/"* || "${NORM_TARGET}" == "${SCRIPT_DIR}/"* ]]; then
-  echo "Error: refusing uninstall path overlapping source repository: ${NORM_TARGET}" >&2
-  exit 1
-fi
+# Bidirectional source repository overlap check using realpath + os.path.samefile (macOS case-insensitive safe)
+"${PY_BIN}" -c "
+import os, sys
+repo = os.path.realpath(sys.argv[1])
+target_raw = sys.argv[2]
+target_real = os.path.realpath(target_raw)
+
+def same_or_ancestor(a, b):
+    a_norm = os.path.normcase(os.path.realpath(a))
+    b_norm = os.path.normcase(os.path.realpath(b))
+    if a_norm == b_norm or b_norm.startswith(a_norm + os.sep):
+        return True
+    if os.path.exists(a) and os.path.exists(b):
+        cur = b
+        while True:
+            try:
+                if os.path.samefile(a, cur):
+                    return True
+            except OSError:
+                pass
+            parent = os.path.dirname(cur)
+            if not parent or parent == cur:
+                break
+            cur = parent
+    return False
+
+if same_or_ancestor(repo, target_real) or same_or_ancestor(target_real, repo):
+    print(f'Error: refusing uninstall path overlapping source repository: {target_raw}', file=sys.stderr)
+    raise SystemExit(1)
+" "${SCRIPT_DIR}" "${NORM_TARGET}"
 
 "${PY_BIN}" -c "
 import os, sys
@@ -67,6 +92,23 @@ if [[ "${MARKER_OK}" != "1" ]]; then
     echo "Error: refusing to remove directory without valid .astra-advisor-managed marker (set ALLOW_LEGACY=1 only for pre-marker installs): ${NORM_TARGET}" >&2
     exit 1
   fi
+fi
+
+PARENT_DIR="$(dirname "${NORM_TARGET}")"
+LOCK_DIR="${PARENT_DIR}/.astra-advisor.install.lock"
+LOCK_HELD=0
+if [[ -d "${PARENT_DIR}" ]]; then
+  LOCK_WAIT=0
+  while ! mkdir "${LOCK_DIR}" 2>/dev/null; do
+    LOCK_WAIT=$((LOCK_WAIT + 1))
+    if [[ "${LOCK_WAIT}" -ge 150 ]]; then
+      echo "Error: timed out waiting for exclusive install lock: ${LOCK_DIR}" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+  LOCK_HELD=1
+  trap 'if [[ "${LOCK_HELD}" == "1" ]]; then rmdir "${LOCK_DIR}" 2>/dev/null || true; fi' EXIT
 fi
 
 rm -rf "${NORM_TARGET}"

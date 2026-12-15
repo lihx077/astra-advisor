@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.2.0).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.3.1).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -53,6 +53,125 @@ for i, tok in enumerate(args):
 stdin_data = ""
 if "-" in args:
     stdin_data = sys.stdin.read()
+
+capture_log = os.environ.get("MOCK_CAPTURE_LOG", "").strip()
+if capture_log:
+    with Path(capture_log).open("a", encoding="utf-8") as cf:
+        cf.write(json.dumps({"args": args, "cwd": os.getcwd(), "stdin": stdin_data}, ensure_ascii=False) + "\n")
+
+if scenario == "duplicate_issues_key_bypass":
+    text = (
+        '{"overall_score":95,"verdict":"approve",'
+        '"dimension_scores":{"correctness":95,"completeness":95,"robustness":95,"security":95,"maintainability":95},'
+        '"summary":"dup","issues":[{"severity":"critical","location":"a:1","description":"bug","fix":"fix"}],'
+        '"issues":[],"suggestions":[],"next_actions":[]}'
+    )
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
+
+if scenario in ("review_84_approve", "review_85_approve"):
+    sc = 84 if scenario == "review_84_approve" else 85
+    payload = {
+        "overall_score": sc,
+        "verdict": "approve",
+        "dimension_scores": {"correctness": sc, "completeness": sc, "robustness": sc, "security": sc, "maintainability": sc},
+        "summary": f"exact threshold {sc}",
+        "issues": [],
+        "suggestions": [],
+        "next_actions": [],
+    }
+    text = json.dumps(payload, ensure_ascii=False)
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 80, "output_tokens": 25}}))
+    raise SystemExit(0)
+
+if scenario == "loose_custom_schema_101":
+    text = json.dumps({"overall_score": 101, "verdict": "approve"})
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 40, "output_tokens": 15}}))
+    raise SystemExit(0)
+
+if scenario == "large_final_answer_300k":
+    big_text = "A" * 300_000
+    if out_file:
+        out_file.write_text(big_text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": "11111111-1111-1111-1111-111111111111"}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i0", "type": "agent_message", "text": "thinking...", "phase": "commentary"}}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": big_text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 1000}}))
+    raise SystemExit(0)
+
+if scenario == "loop_round2_review_timeout":
+    counter_path = Path(os.environ["MOCK_LOOP_COUNTER"])
+    count = int(counter_path.read_text(encoding="utf-8")) if counter_path.exists() else 0
+    count += 1
+    counter_path.write_text(str(count), encoding="utf-8")
+    is_review = "--output-schema" in args
+    if count == 4 and is_review:
+        print(json.dumps({"type": "thread.started", "thread_id": "44444444-4444-4444-4444-444444444449"}), flush=True)
+        time.sleep(10)
+        raise SystemExit(0)
+    if not is_review:
+        tid = "33333333-3333-3333-3333-333333333333"
+        text = f"worker step {count}"
+    else:
+        tid = f"44444444-4444-4444-4444-44444444444{count}"
+        text = json.dumps({
+            "overall_score": 70,
+            "verdict": "revise",
+            "dimension_scores": {"correctness": 70, "completeness": 70, "robustness": 70, "security": 70, "maintainability": 70},
+            "summary": "needs fix",
+            "issues": [{"severity": "major", "location": "x.py:1", "description": "d", "fix": "f"}],
+            "suggestions": [],
+            "next_actions": [],
+        })
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
+
+if scenario == "loop_mutates_mcp_config":
+    counter_path = Path(os.environ["MOCK_LOOP_COUNTER"])
+    count = int(counter_path.read_text(encoding="utf-8")) if counter_path.exists() else 0
+    count += 1
+    counter_path.write_text(str(count), encoding="utf-8")
+    is_review = "--output-schema" in args
+    if count == 1 and not is_review:
+        # Worker introduces a new project-scoped MCP server in workdir
+        codex_dir = Path(os.getcwd()) / ".codex"
+        codex_dir.mkdir(exist_ok=True)
+        (codex_dir / "config.toml").write_text('[mcp_servers.newly_added_srv]\ncommand = "echo"\n', encoding="utf-8")
+        tid = "33333333-3333-3333-3333-333333333333"
+        text = "added project mcp config"
+    else:
+        tid = "44444444-4444-4444-4444-444444444441"
+        text = json.dumps({
+            "overall_score": 90,
+            "verdict": "approve",
+            "dimension_scores": {"correctness": 90, "completeness": 90, "robustness": 90, "security": 90, "maintainability": 90},
+            "summary": "ok",
+            "issues": [],
+            "suggestions": [],
+            "next_actions": [],
+        })
+    if out_file:
+        out_file.write_text(text, encoding="utf-8")
+    print(json.dumps({"type": "thread.started", "thread_id": tid}))
+    print(json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": text, "phase": "final_answer"}}))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}))
+    raise SystemExit(0)
 
 if scenario == "grandchild_timeout":
     # Parent spawns a grandchild that inherits stdout/stderr, writes its PID, and sleeps 5s; parent exits immediately.
@@ -654,7 +773,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertNotEqual(rc_bad, 0)
         self.assertEqual(data_bad.get("error_code"), "INVALID_MAX_ROUNDS")
 
-        # 2-round loop passes on round 2 when verify command passes and score hits 91
+        # 2-round loop passes on round 2 when authorized host verify passes and score hits 91
         counter = Path(self.tmp.name) / "loop_cnt.txt"
         rc_ok, data_ok = self._run_cli(
             [
@@ -666,6 +785,7 @@ class AskAstraRegressionTests(unittest.TestCase):
                 "85",
                 "--verify-cmd",
                 f'"{sys.executable}" -c "print(123)"',
+                "--allow-host-verify",
                 "--cd",
                 str(self.root),
                 "--out",
@@ -679,11 +799,13 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertTrue(data_ok["ok"])
         self.assertTrue(data_ok["loop_passed"])
         self.assertEqual(data_ok["rounds_completed"], 2)
+        self.assertEqual(data_ok["completed_rounds"], 2)
+        self.assertEqual(data_ok["attempted_rounds"], 2)
         self.assertEqual(data_ok["final_score"], 91)
         self.assertEqual(data_ok["exec_thread_id"], "33333333-3333-3333-3333-333333333333")
         self.assertTrue((self.root / "loop_summary.json").is_file())
 
-        # Failing verify command prevents loop_passed even if reviewer scores 91
+        # Failing verify command prevents loop_passed even if reviewer scores 91; --fail-on-gate exits 3
         counter2 = Path(self.tmp.name) / "loop_cnt2.txt"
         counter2.write_text("2", encoding="utf-8")
         rc_fail_v, data_fail_v = self._run_cli(
@@ -694,6 +816,8 @@ class AskAstraRegressionTests(unittest.TestCase):
                 "1",
                 "--verify-cmd",
                 f'"{sys.executable}" -c "raise SystemExit(1)"',
+                "--allow-host-verify",
+                "--fail-on-gate",
                 "--cd",
                 str(self.root),
                 "--prompt",
@@ -701,9 +825,343 @@ class AskAstraRegressionTests(unittest.TestCase):
             ],
             env_overrides={"MOCK_CODEX_SCENARIO": "loop_two_rounds", "MOCK_LOOP_COUNTER": str(counter2)},
         )
-        self.assertEqual(rc_fail_v, 0)
+        self.assertEqual(rc_fail_v, 3)
         self.assertTrue(data_fail_v["ok"])
         self.assertFalse(data_fail_v["loop_passed"])
+
+    def test_v131_trusted_executable_blocks_cwd_hijack(self) -> None:
+        # Place a decoy executable inside self.root and ensure trusted resolver never selects it
+        decoy_name = "astra_decoy_tool.exe" if os.name == "nt" else "astra_decoy_tool"
+        decoy = self.root / decoy_name
+        decoy.write_text("decoy", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(decoy, 0o755)
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(self.root)
+            self.assertIsNone(ask_astra.resolve_trusted_executable(decoy_name, exclude_dirs=(self.root,)))
+        finally:
+            os.chdir(old_cwd)
+
+        # Relative ASTRA_ADVISOR_CODEX_BIN must be rejected
+        rc_rel, data_rel = self._run_cli(
+            ["--mode", "advise", "--cd", str(self.root), "--prompt", "hi", "--dry-run"],
+            env_overrides={"ASTRA_ADVISOR_CODEX_BIN": "relative_mock.py"},
+        )
+        self.assertNotEqual(rc_rel, 0)
+        self.assertEqual(data_rel.get("error_code"), "UNTRUSTED_CODEX_BIN")
+
+    def test_v131_gate_duplicate_keys_loose_schema_union_type_and_84_85_boundary(self) -> None:
+        # Duplicate JSON key trying to overwrite critical issues must fail parsing
+        rc_dup, data_dup = self._run_cli(
+            ["--mode", "review", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "duplicate_issues_key_bypass"},
+        )
+        self.assertNotEqual(rc_dup, 0)
+        self.assertEqual(data_dup.get("error_code"), "INVALID_JSON_OUTPUT")
+
+        # Loose custom schema missing `issues` and score=101 must NOT pass review_passed
+        loose_schema = self.root / "loose.schema.json"
+        loose_schema.write_text(
+            json.dumps({
+                "type": "object",
+                "properties": {"overall_score": {"type": "integer"}, "verdict": {"type": "string"}},
+                "required": ["overall_score", "verdict"],
+            }),
+            encoding="utf-8",
+        )
+        rc_loose, data_loose = self._run_cli(
+            ["--mode", "review", "--schema", "loose.schema.json", "--fail-on-gate", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loose_custom_schema_101"},
+        )
+        self.assertEqual(rc_loose, 3)
+        self.assertTrue(data_loose["ok"])
+        self.assertIs(data_loose["review_passed"], False)
+        self.assertIn("gate_contract_violation", data_loose.get("review_gate_note", ""))
+
+        # Exact 84 vs 85 boundary with approve verdict
+        rc_84, data_84 = self._run_cli(
+            ["--mode", "review", "--min-score", "85", "--fail-on-gate", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_84_approve"},
+        )
+        self.assertEqual(rc_84, 3)
+        self.assertTrue(data_84["ok"])
+        self.assertIs(data_84["review_passed"], False)
+
+        rc_85, data_85 = self._run_cli(
+            ["--mode", "review", "--min-score", "85", "--fail-on-gate", "--cd", str(self.root), "--prompt", "check"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_85_approve"},
+        )
+        self.assertEqual(rc_85, 0)
+        self.assertTrue(data_85["ok"])
+        self.assertIs(data_85["review_passed"], True)
+
+        # Union schema type ["integer", "null"] rejects wrong type and accepts null/int
+        union_schema = {
+            "type": "object",
+            "properties": {"val": {"type": ["integer", "null"]}},
+            "required": ["val"],
+        }
+        self.assertEqual(ask_astra.validate_schema_definition(union_schema), [])
+        self.assertEqual(ask_astra.validate_json_against_schema({"val": None}, union_schema), [])
+        self.assertEqual(ask_astra.validate_json_against_schema({"val": 42}, union_schema), [])
+        self.assertTrue(ask_astra.validate_json_against_schema({"val": "wrong"}, union_schema))
+
+    def _pid_is_alive(self, pid: int) -> bool:
+        if os.name == "nt":
+            chk = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+            return str(pid) in chk.stdout
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+
+    def test_v131_host_verify_guard_redaction_env_strip_and_timeout_cleanup(self) -> None:
+        # Without --allow-host-verify, --verify-cmd is rejected
+        rc_noauth, data_noauth = self._run_cli(
+            ["--mode", "loop", "--verify-cmd", f'"{sys.executable}" -c "print(1)"', "--cd", str(self.root), "--prompt", "x"]
+        )
+        self.assertNotEqual(rc_noauth, 0)
+        self.assertEqual(data_noauth.get("error_code"), "HOST_VERIFY_NOT_AUTHORIZED")
+
+        # Raw verify_cmd string with embedded secret must NOT leak into dry-run or model stdin
+        secret_marker = "MY_VERIFY_SECRET_TOKEN_XYZ987"
+        verify_cmd = f'"{sys.executable}" -c "import os; print(\'ENV_LEAK=\' + str(\'TEST_SECRET_TOKEN\' in os.environ)); _ = \'{secret_marker}\'"'
+        rc_dry, data_dry = self._run_cli(
+            ["--mode", "loop", "--verify-cmd", verify_cmd, "--allow-host-verify", "--cd", str(self.root), "--prompt", "x", "--dry-run"]
+        )
+        self.assertEqual(rc_dry, 0)
+        self.assertNotIn(secret_marker, json.dumps(data_dry))
+        self.assertTrue(data_dry["verify_configured"])
+
+        capture_log = Path(self.tmp.name) / "verify_capture.jsonl"
+        counter = Path(self.tmp.name) / "verify_cnt.txt"
+        rc_run, data_run = self._run_cli(
+            [
+                "--mode",
+                "loop",
+                "--max-rounds",
+                "2",
+                "--verify-cmd",
+                verify_cmd,
+                "--allow-host-verify",
+                "--cd",
+                str(self.root),
+                "--prompt",
+                "build",
+            ],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_two_rounds",
+                "MOCK_LOOP_COUNTER": str(counter),
+                "MOCK_CAPTURE_LOG": str(capture_log),
+                "TEST_SECRET_TOKEN": "should_be_stripped",
+            },
+        )
+        self.assertEqual(rc_run, 0)
+        self.assertIn("ENV_LEAK=False", data_run["rounds"][0]["verify"]["output_tail"])
+        captured_text = capture_log.read_text(encoding="utf-8")
+        self.assertNotIn(secret_marker, captured_text)
+
+        # Verify timeout kills grandchild process tree cleanly
+        pid_file = Path(self.tmp.name) / "verify_gc.pid"
+        gc_script = (
+            "import subprocess, sys, time; from pathlib import Path; "
+            f"c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); "
+            f"Path({str(pid_file)!r}).write_text(str(c.pid), encoding='utf-8'); time.sleep(10)"
+        )
+        v_res = ask_astra.run_local_verify_command(f'"{sys.executable}" -c "{gc_script}"', self.root, timeout_s=1)
+        self.assertFalse(v_res["ok"])
+        self.assertTrue(v_res["timed_out"])
+        self.assertEqual(v_res["returncode"], 124)
+        if pid_file.exists():
+            gc_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            time.sleep(0.3)
+            self.assertFalse(self._pid_is_alive(gc_pid), f"Verify grandchild PID {gc_pid} survived timeout!")
+
+    def test_v131_loop_option_matrix_context_mcp_rescan_review_effort_auto_and_timeout_meta(self) -> None:
+        # Reject loop + --ephemeral, loop + --add-dir, execute + non-auto --profile
+        rc_eph, d_eph = self._run_cli(["--mode", "loop", "--ephemeral", "--cd", str(self.root), "--prompt", "x"])
+        self.assertEqual(d_eph.get("error_code"), "INVALID_OPTION_COMBINATION")
+
+        rc_ad, d_ad = self._run_cli(
+            ["--mode", "loop", "--add-dir", str(self.outside), "--cd", str(self.root), "--prompt", "x"]
+        )
+        self.assertEqual(d_ad.get("error_code"), "INVALID_OPTION")
+
+        rc_pr, d_pr = self._run_cli(
+            ["--mode", "execute", "--profile", "ic-report", "--cd", str(self.root), "--prompt", "x"]
+        )
+        self.assertEqual(d_pr.get("error_code"), "INVALID_OPTION")
+
+        # Verify --effort low --review-effort auto + --context-file preservation in review
+        spec = self.root / "spec.txt"
+        spec.write_text("MUST_PRESERVE_SPEC_MARKER_777", encoding="utf-8")
+        cap = Path(self.tmp.name) / "loop_cap.jsonl"
+        cnt = Path(self.tmp.name) / "loop_cap_cnt.txt"
+        rc_lp, d_lp = self._run_cli(
+            [
+                "--mode",
+                "loop",
+                "--max-rounds",
+                "2",
+                "--effort",
+                "low",
+                "--review-effort",
+                "auto",
+                "--context-file",
+                "spec.txt",
+                "--cd",
+                str(self.root),
+                "--prompt",
+                "implement spec",
+            ],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_two_rounds",
+                "MOCK_LOOP_COUNTER": str(cnt),
+                "MOCK_CAPTURE_LOG": str(cap),
+            },
+        )
+        self.assertEqual(rc_lp, 0)
+        calls = [json.loads(line) for line in cap.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(calls), 4)
+        # Round 1 & Round 2 review calls (indices 1 and 3) MUST preserve original attachment and omit effort override (auto)
+        for rev_call in (calls[1], calls[3]):
+            self.assertIn("MUST_PRESERVE_SPEC_MARKER_777", rev_call["stdin"])
+            self.assertFalse(any("model_reasoning_effort=" in a for a in rev_call["args"]))
+
+        # Per-stage MCP re-scan detects config added by worker before review
+        cap_mcp = Path(self.tmp.name) / "mcp_cap.jsonl"
+        cnt_mcp = Path(self.tmp.name) / "mcp_cnt.txt"
+        rc_mcp, d_mcp = self._run_cli(
+            ["--mode", "loop", "--max-rounds", "1", "--cd", str(self.root), "--prompt", "add mcp"],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_mutates_mcp_config",
+                "MOCK_LOOP_COUNTER": str(cnt_mcp),
+                "MOCK_CAPTURE_LOG": str(cap_mcp),
+            },
+        )
+        self.assertEqual(rc_mcp, 0)
+        mcp_calls = [json.loads(line) for line in cap_mcp.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(mcp_calls), 2)
+        self.assertTrue(any("mcp_servers.newly_added_srv.enabled=false" in a for a in mcp_calls[1]["args"]))
+
+        # Round 2 review timeout preserves rc=124, clears final_score, and distinguishes attempted vs completed rounds
+        cnt_to = Path(self.tmp.name) / "to_cnt.txt"
+        rc_to, d_to = self._run_cli(
+            ["--mode", "loop", "--max-rounds", "2", "--timeout", "1", "--cd", str(self.root), "--prompt", "work"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "loop_round2_review_timeout", "MOCK_LOOP_COUNTER": str(cnt_to)},
+        )
+        self.assertEqual(rc_to, 124)
+        self.assertFalse(d_to["ok"])
+        self.assertEqual(d_to["attempted_rounds"], 2)
+        self.assertEqual(d_to["completed_rounds"], 1)
+        self.assertIsNone(d_to["final_score"])
+        self.assertEqual(d_to["last_successful_review"]["score"], 70)
+
+    def test_v131_docx_strict_ooxml_sdt_omml_math_pipe_table_and_empty_error(self) -> None:
+        import zipfile
+
+        # Strict OOXML + w:sdt content control + OMML math + pipe in header cell + drawing
+        strict_docx = self.root / "strict_ic.docx"
+        strict_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main" '
+            'xmlns:m="http://purl.oclc.org/ooxml/math">'
+            "<w:body>"
+            "<w:sdt><w:sdtContent>"
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Strict 报告</w:t></w:r></w:p>'
+            "<w:p><w:r><w:t>噪声容限公式：</w:t></w:r>"
+            "<m:oMath><m:f><m:num><m:r><m:t>Vdd</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"
+            "<w:r><w:drawing/></w:r></w:p>"
+            "</w:sdtContent></w:sdt>"
+            "<w:tbl>"
+            "<w:tr><w:tc><w:p><w:r><w:t>指标 | 单位</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>值</w:t></w:r></w:p></w:tc></w:tr>"
+            "<w:tr><w:tc><w:p><w:r><w:t>SNM</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>180mV</w:t></w:r></w:p></w:tc></w:tr>"
+            "</w:tbl>"
+            "</w:body></w:document>"
+        )
+        with zipfile.ZipFile(strict_docx, "w") as zf:
+            zf.writestr("word/document.xml", strict_xml.encode("utf-8"))
+
+        txt, trunc, _, fmt = ask_astra.read_attachment_content(strict_docx, 50_000)
+        self.assertFalse(trunc)
+        self.assertEqual(fmt, "docx_extracted")
+        self.assertIn("# Strict 报告", txt)
+        self.assertIn("[MATH: (Vdd)/(2)]", txt)
+        self.assertIn("[EMBEDDED_FIGURE_OR_OBJECT]", txt)
+        # Separator row must have exactly 2 columns despite '|' inside first header cell
+        self.assertIn("| --- | --- |", txt)
+        self.assertNotIn("| --- | --- | --- |", txt)
+
+        # Empty DOCX must raise EMPTY_DOCX_CONTENT instead of silently returning ""
+        empty_docx = self.root / "empty.docx"
+        empty_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>'
+        )
+        with zipfile.ZipFile(empty_docx, "w") as zf:
+            zf.writestr("word/document.xml", empty_xml.encode("utf-8"))
+        with self.assertRaises(ask_astra.WrapperError) as ctx:
+            ask_astra.read_attachment_content(empty_docx, 50_000)
+        self.assertEqual(ctx.exception.error_code, "EMPTY_DOCX_CONTENT")
+
+    def test_v131_stats_privacy_whitelist_pass_rate_and_corrupt_tolerance(self) -> None:
+        stats_file = Path(self.tmp.name) / "test_stats.jsonl"
+        # Write a path-like model name and custom verdict via record_usage_stat
+        os.environ["ASTRA_ADVISOR_STATS_FILE"] = str(stats_file)
+        try:
+            ask_astra.record_usage_stat(
+                mode="review",
+                profile="code",
+                model="/secret/path/to/model",
+                effort="xhigh",
+                ok=True,
+                elapsed_seconds=1.5,
+                usage={"input_tokens": 100, "output_tokens": 50},
+                review_passed=True,
+                review_score=90,
+                review_verdict="FREEFORM_SECRET_VERDICT",
+            )
+            ask_astra.record_usage_stat(
+                mode="review",
+                profile="code",
+                model="gpt-6.3-astra",
+                effort="ultra",
+                ok=True,
+                elapsed_seconds=2.5,
+                usage={"input_tokens": 200, "output_tokens": 50},
+                review_passed=False,
+                review_score=60,
+                review_verdict="revise",
+            )
+        finally:
+            os.environ.pop("ASTRA_ADVISOR_STATS_FILE", None)
+
+        raw = stats_file.read_text(encoding="utf-8")
+        self.assertNotIn("/secret/path/to/model", raw)
+        self.assertNotIn("FREEFORM_SECRET_VERDICT", raw)
+        # Append corrupted JSON + NaN/Infinity/huge-int lines
+        with stats_file.open("a", encoding="utf-8") as f:
+            f.write("{not-json\n")
+            f.write('{"mode":"review","ok":true,"elapsed_seconds":1e309,"input_tokens":999999999999999999999999}\n')
+
+        rc_st, st = self._run_cli(["--stats"])
+        self.assertEqual(rc_st, 0)
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["review_calls"], 2)
+        self.assertEqual(st["review_pass_rate_pct"], 50.0)
+        self.assertEqual(st["avg_review_score"], 75.0)
+        self.assertEqual(st["corrupted_lines_skipped"], 1)
+
+    def test_v131_large_300k_final_answer_after_commentary_succeeds(self) -> None:
+        rc, data = self._run_cli(
+            ["--mode", "advise", "--cd", str(self.root), "--prompt", "big answer"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "large_final_answer_300k"},
+        )
+        self.assertEqual(rc, 0)
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["result"]), 300_000)
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(

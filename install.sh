@@ -8,6 +8,17 @@ SKIP_DOCTOR="${SKIP_DOCTOR:-0}"
 PRESERVE_RULES="${PRESERVE_RULES:-0}"
 MIGRATE_LEGACY="${MIGRATE_LEGACY:-0}"
 
+RELEASE_FILES=(
+  "plugin.json"
+  "README.md"
+  "rules/AGENTS.md"
+  "skills/astra-advisor/SKILL.md"
+  "skills/astra-advisor/scripts/ask_astra.py"
+  "skills/astra-advisor/scripts/test_ask_astra.py"
+  "skills/astra-advisor/scripts/schemas/review_score.schema.json"
+  "skills/astra-advisor/scripts/schemas/advise_unblock.schema.json"
+)
+
 REQUIRED_FILES=(
   "plugin.json"
   "rules/AGENTS.md"
@@ -50,11 +61,36 @@ if [[ -z "${NORM_TARGET}" || "${NORM_TARGET}" == "/" || "${NORM_TARGET}" == "${N
   exit 1
 fi
 
-# Bidirectional source repository overlap check (blocks repo root, ancestors, AND descendants like plugin/)
-if [[ "${SCRIPT_DIR}" == "${NORM_TARGET}" || "${SCRIPT_DIR}" == "${NORM_TARGET}/"* || "${NORM_TARGET}" == "${SCRIPT_DIR}/"* ]]; then
-  echo "Error: refusing target path overlapping source repository: ${NORM_TARGET}" >&2
-  exit 1
-fi
+# Bidirectional source repository overlap check using realpath + os.path.samefile (macOS case-insensitive safe)
+"${PY_BIN}" -c "
+import os, sys
+repo = os.path.realpath(sys.argv[1])
+target_raw = sys.argv[2]
+target_real = os.path.realpath(target_raw)
+
+def same_or_ancestor(a, b):
+    a_norm = os.path.normcase(os.path.realpath(a))
+    b_norm = os.path.normcase(os.path.realpath(b))
+    if a_norm == b_norm or b_norm.startswith(a_norm + os.sep):
+        return True
+    if os.path.exists(a) and os.path.exists(b):
+        cur = b
+        while True:
+            try:
+                if os.path.samefile(a, cur):
+                    return True
+            except OSError:
+                pass
+            parent = os.path.dirname(cur)
+            if not parent or parent == cur:
+                break
+            cur = parent
+    return False
+
+if same_or_ancestor(repo, target_real) or same_or_ancestor(target_real, repo):
+    print(f'Error: refusing target path overlapping source repository: {target_raw}', file=sys.stderr)
+    raise SystemExit(1)
+" "${SCRIPT_DIR}" "${NORM_TARGET}"
 
 check_no_symlink_ancestors() {
   "${PY_BIN}" -c "
@@ -117,6 +153,19 @@ PARENT_DIR="$(dirname "${NORM_TARGET}")"
 mkdir -p "${PARENT_DIR}"
 check_no_symlink_ancestors "${PARENT_DIR}"
 
+LOCK_DIR="${PARENT_DIR}/.astra-advisor.install.lock"
+LOCK_HELD=0
+LOCK_WAIT=0
+while ! mkdir "${LOCK_DIR}" 2>/dev/null; do
+  LOCK_WAIT=$((LOCK_WAIT + 1))
+  if [[ "${LOCK_WAIT}" -ge 150 ]]; then
+    echo "Error: timed out waiting for exclusive install lock: ${LOCK_DIR}" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+LOCK_HELD=1
+
 NONCE="$("${PY_BIN}" -c "import secrets; print(secrets.token_hex(4))")"
 STAGE_DIR="${PARENT_DIR}/.astra-advisor.staging.${NONCE}"
 BACKUP_DIR="${PARENT_DIR}/.astra-advisor.backup.${NONCE}"
@@ -131,13 +180,21 @@ cleanup_on_exit() {
     echo "[install] Rolling back previous installation..." >&2
     mv "${BACKUP_DIR}" "${NORM_TARGET}" || true
   fi
+  if [[ "${LOCK_HELD}" == "1" ]]; then
+    rmdir "${LOCK_DIR}" 2>/dev/null || true
+  fi
   exit "${rc}"
 }
 trap cleanup_on_exit EXIT
 
-echo "[install] Staging plugin files..."
-cp -R "${SOURCE_PLUGIN_DIR}" "${STAGE_DIR}"
-find "${STAGE_DIR}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+echo "[install] Staging release plugin files..."
+mkdir -p "${STAGE_DIR}"
+for rel in "${RELEASE_FILES[@]}"; do
+  if [[ -f "${SOURCE_PLUGIN_DIR}/${rel}" ]]; then
+    mkdir -p "${STAGE_DIR}/$(dirname "${rel}")"
+    cp "${SOURCE_PLUGIN_DIR}/${rel}" "${STAGE_DIR}/${rel}"
+  fi
+done
 printf 'managed-by=astra-advisor-installer\n' > "${STAGE_DIR}/.astra-advisor-managed"
 chmod +x "${STAGE_DIR}/skills/astra-advisor/scripts/ask_astra.py" || true
 
@@ -148,12 +205,28 @@ for rel in "${REQUIRED_FILES[@]}"; do
   fi
 done
 
+if [[ -e "${NORM_TARGET}" ]]; then
+  HAD_EXISTING=1
+  verify_existing_ownership "${NORM_TARGET}"
+fi
+
 if [[ "${HAD_EXISTING}" == "1" ]]; then
+  LEGACY_STATS="${NORM_TARGET}/.usage_stats.jsonl"
+  if [[ -f "${LEGACY_STATS}" ]]; then
+    STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/astra-advisor"
+    NEW_STATS="${STATE_DIR}/usage_stats.jsonl"
+    if [[ ! -f "${NEW_STATS}" ]]; then
+      mkdir -p "${STATE_DIR}"
+      cp "${LEGACY_STATS}" "${NEW_STATS}"
+      echo "[install] Migrated legacy usage ledger to: ${NEW_STATS}"
+    fi
+  fi
+
   OLD_RULES="${NORM_TARGET}/rules/AGENTS.md"
   NEW_RULES="${STAGE_DIR}/rules/AGENTS.md"
   if [[ -f "${OLD_RULES}" && -f "${NEW_RULES}" ]] && ! cmp -s "${OLD_RULES}" "${NEW_RULES}"; then
     STAMP="$(date +%Y%m%d_%H%M%S)"
-    RULES_BAK="${PARENT_DIR}/astra-advisor.AGENTS.backup.${STAMP}.md"
+    RULES_BAK="${PARENT_DIR}/astra-advisor.AGENTS.backup.${STAMP}.${NONCE}.md"
     cp "${OLD_RULES}" "${RULES_BAK}"
     if [[ "${PRESERVE_RULES}" == "1" ]]; then
       cp "${OLD_RULES}" "${NEW_RULES}"

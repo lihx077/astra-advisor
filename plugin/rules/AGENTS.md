@@ -17,7 +17,7 @@
    - 当你在同一问题上连续尝试 2 次仍未解决、陷入调试循环、遇到棘手环境/工具限制、或不确定最优执行路径时，**主动**把当前目标、已尝试步骤、最小相关代码与**脱敏后的关键报错**发给它（默认 `ultra`），询问“下一步应该怎么执行 / 如何破局”。
 4. **作为子代理直接委派执行与受控闭环（`execute` / `fork` / `resume` / `loop`）**：
    - 不局限于只读审查。遇到边界清晰的独立模块编写、批量重构、测试补全、或可并行拆分推进的子任务时，可直接以 `execute` 模式（默认 `workspace-write`，Git 仓库并行时加 `--worktree`）委派给它直接修改文件并运行验证；后续可用返回的 `thread_id` 通过 `resume` 续接返工（注意 `resume` 默认 `read-only`，需写权限时显式加 `--sandbox workspace-write`）或 `fork` 派生独立分支。
-   - 当用户希望“写完自动跑验证 + 独立审查 + 未达标自动返工”时，可使用 `--mode loop`（配合 `--verify-cmd` 与 `--max-rounds 2`，硬上限 3 轮）。
+   - 当用户希望“写完自动跑验证 + 独立审查 + 未达标自动返工”时，可使用 `--mode loop`（默认 `--max-rounds 2`，硬上限 3 轮；仅在可信仓库且明确需要本地验证时才配合 `--verify-cmd ... --allow-host-verify`）。
    - 默认 `xhigh`；复杂算法/疑难修复/高难任务加 `--strict` 升 `ultra`。
 
 ## 2. 何时不调用与调用预算（防滥用与防循环）
@@ -34,7 +34,7 @@
 - **模型与强度**：默认使用 `gpt-6.3-astra`（或用户通过环境变量/命令行配置的模型）；常规档默认 `xhigh`，严格审查 / 重要打分 / 卡壳破局 / 高难子代理任务加 `--strict`（默认 `ultra`）。
 - **权限最小化与按需放开**：
   - `review` / `advise` / `unblock` / `git-review` 强制只读（`read-only`）；
-  - `execute` / `fork` / `loop` 默认 `workspace-write`（可按需加 `--add-dir` 或 `--keep-mcp`），`resume` 默认 `read-only`；**未经用户明确授权时严禁擅自启用 `--full-access`（`danger-full-access`），仅在用户明确允许脱离沙箱运行时开启**。
+  - `execute` / `fork` / `loop` 默认 `workspace-write`（`execute` 可按需加 `--add-dir`，各模式可按需加 `--keep-mcp`），`resume` 默认 `read-only`；`loop` 启用 `--verify-cmd` 必须在可信仓库显式传 `--allow-host-verify`；**未经用户明确授权时严禁擅自启用 `--full-access`（`danger-full-access`），仅在用户明确允许脱离沙箱运行时开启**。
 - **上下文脱敏与路径边界**：仅发送最小必要的文件片段与脱敏后的报错日志，**禁止发送密钥、Token、Cookie、`.env`、私钥或凭据文件**；附件与 `--out` 默认限制在 `--cd` 目录内（确需跨目录时才显式传 `--allow-external-paths`）。
 
 ## 4. 异步运行与独立验收纪律

@@ -85,5 +85,29 @@ if (-not $hasValidMarker) {
     }
 }
 
-Remove-Item -LiteralPath $NormTarget -Recurse -Force
-Write-Host "[uninstall] Removed verified astra-advisor plugin directory: $NormTarget" -ForegroundColor Green
+$ParentDir = Split-Path -Parent $NormTarget
+$LockPath = Join-Path $ParentDir ".astra-advisor.install.lock"
+$LockStream = $null
+if (Test-Path -LiteralPath $ParentDir -PathType Container) {
+    $lockDeadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ($true) {
+        try {
+            $LockStream = [System.IO.File]::Open($LockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+            break
+        } catch {
+            if ([DateTime]::UtcNow -ge $lockDeadline) {
+                throw "Timed out waiting for exclusive install lock: $LockPath"
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+try {
+    Remove-Item -LiteralPath $NormTarget -Recurse -Force
+    Write-Host "[uninstall] Removed verified astra-advisor plugin directory: $NormTarget" -ForegroundColor Green
+} finally {
+    if ($null -ne $LockStream) {
+        $LockStream.Dispose()
+    }
+    Remove-Item -LiteralPath $LockPath -Force -ErrorAction SilentlyContinue
+}
