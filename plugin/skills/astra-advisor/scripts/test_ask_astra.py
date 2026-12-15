@@ -1428,18 +1428,20 @@ class AskAstraRegressionTests(unittest.TestCase):
             if d_wt.get("worktree_root"):
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", d_wt["worktree_root"]], capture_output=True)
 
-        # 2) Strict MCP failure mid-loop returns full structured loop envelope (preserving attempted_rounds & exec_thread_id)
+        # 2) Strict MCP failure mid-loop returns full structured loop envelope (on Python 3.11+ with tomllib;
+        # on Python 3.10 without tomllib, strict mode conservatively fails at startup with MCP_ISOLATION_INCOMPLETE)
         cnt_m = Path(self.tmp.name) / "strict_mcp_cnt.txt"
         rc_m, d_m = self._run_cli(
             ["--mode", "loop", "--max-rounds", "1", "--strict-mcp-isolation", "--cd", str(self.root), "--prompt", "do"],
             env_overrides={"MOCK_CODEX_SCENARIO": "loop_adds_unmanageable_mcp", "MOCK_LOOP_COUNTER": str(cnt_m)},
         )
         self.assertNotEqual(rc_m, 0)
-        self.assertEqual(d_m.get("mode"), "loop")
         self.assertEqual(d_m.get("error_code"), "MCP_ISOLATION_INCOMPLETE")
-        self.assertEqual(d_m.get("attempted_rounds"), 1)
-        self.assertEqual(d_m.get("completed_rounds"), 0)
-        self.assertEqual(d_m.get("exec_thread_id"), "33333333-3333-3333-3333-333333333333")
+        if ask_astra.tomllib is not None:
+            self.assertEqual(d_m.get("mode"), "loop")
+            self.assertEqual(d_m.get("attempted_rounds"), 1)
+            self.assertEqual(d_m.get("completed_rounds"), 0)
+            self.assertEqual(d_m.get("exec_thread_id"), "33333333-3333-3333-3333-333333333333")
 
     def test_v132_docx_omml_rad_nary_func_compound_base_and_drawing_only_rejected(self) -> None:
         import zipfile
