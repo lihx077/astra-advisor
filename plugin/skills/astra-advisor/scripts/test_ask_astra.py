@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.3.2).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.3.3).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -1514,6 +1514,50 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertTrue(st["ok"])
         self.assertEqual(st["total_calls"], 2)
         self.assertEqual(st["corrupted_lines_skipped"], 4)
+
+    def test_v133_docx_gridspan_fraction_square_400digit_int_and_empty_verify(self) -> None:
+        import zipfile
+
+        # 1) OMML (a/b)^2 must keep outer parens -> ((a)/(b))^(2), NOT (a)/(b)^(2)
+        # 2) Merged table header (gridSpan=2) must NOT drop the second column ("42") on subsequent rows
+        docx_path = self.root / "v133_ic_table.docx"
+        xml_doc = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+            "<w:body>"
+            "<w:p><m:oMath>"
+            "<m:sSup><m:e><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:e>"
+            "<m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>"
+            "</m:oMath></w:p>"
+            "<w:tbl>"
+            '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>实测汇总</w:t></w:r></w:p></w:tc></w:tr>'
+            "<w:tr><w:tc><w:p><w:r><w:t>Voltage</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42mV</w:t></w:r></w:p></w:tc></w:tr>"
+            "</w:tbl>"
+            "</w:body></w:document>"
+        )
+        with zipfile.ZipFile(docx_path, "w") as zf:
+            zf.writestr("word/document.xml", xml_doc.encode("utf-8"))
+        txt, trunc, _, _ = ask_astra.read_attachment_content(docx_path, 50_000)
+        self.assertFalse(trunc)
+        self.assertIn("((a)/(b))^(2)", txt)
+        self.assertIn("| 实测汇总 |  |", txt)
+        self.assertIn("| --- | --- |", txt)
+        self.assertIn("| Voltage | 42mV |", txt)
+
+        # 3) 400-digit integer must fail schema validation (never bypass maximum: 100)
+        int_schema = {"type": "object", "properties": {"score": {"type": "integer", "minimum": 0, "maximum": 100}}, "required": ["score"]}
+        self.assertTrue(ask_astra.validate_json_against_schema({"score": 10**399}, int_schema))
+        self.assertEqual(ask_astra.validate_json_against_schema({"score": 100}, int_schema), [])
+
+        # 4) Empty --verify-cmd "" and --dry-run + --migrate-stats-from must both be rejected
+        rc_ev, d_ev = self._run_cli(["--mode", "loop", "--verify-cmd", "   ", "--cd", str(self.root), "--prompt", "x"])
+        self.assertNotEqual(rc_ev, 0)
+        self.assertEqual(d_ev.get("error_code"), "INVALID_OPTION")
+
+        rc_dm, d_dm = self._run_cli(["--migrate-stats-from", str(self.root / "x.jsonl"), "--dry-run"])
+        self.assertNotEqual(rc_dm, 0)
+        self.assertEqual(d_dm.get("error_code"), "INVALID_OPTION")
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(

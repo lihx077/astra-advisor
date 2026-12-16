@@ -1,4 +1,4 @@
-# astra-advisor — Antigravity × Codex CLI 自动协同插件 (v1.3.2)
+# astra-advisor — Antigravity × Codex CLI 自动协同插件 (v1.3.3)
 
 让 **Google Antigravity** 与你本机已登录的 **OpenAI Codex CLI**（默认 `gpt-6.3-astra`，亦支持任意 Codex 模型）在 Antigravity 原生界面中自动协同工作——把你闲置的 Codex 额度变成**独立审查员、打分专家、IC/工程报告审阅官、破局顾问和可执行子代理**。
 

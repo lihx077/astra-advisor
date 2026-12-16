@@ -9,7 +9,7 @@ description: >-
   how to execute when stuck, or delegating bounded coding/refactoring/testing work.
 ---
 
-# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.2）
+# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.3）
 
 本 Skill 通过内置包装脚本 [ask_astra.py](./scripts/ask_astra.py) 稳定调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接消耗本地 Codex 额度），自带实时 `stderr` 进度流、独立质量门禁（区分 `ok` 与 `review_passed`，递归拒绝重复键与非有限 JSON 数值，可选 `--fail-on-gate` 返回码 `3`）、专项评审模板（`--profile`）、零依赖 `.docx` 直读（支持 Transitional/Strict OOXML、内容控件、有界表格与常用 OMML 数学结构）、独立用户状态目录受锁脱敏统计（`--stats`）、可信 PATH 可执行路径解析、敏感文件拦截、每阶段动态 MCP 隔离、包装器托管 Worktree（基于 detached `HEAD` 并映射子目录）、进程树超时清理与原子写入保护。
 

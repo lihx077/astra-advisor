@@ -62,7 +62,7 @@ if os.name == "nt":
 else:  # pragma: no cover
     import fcntl
 
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 DEFAULT_MODEL = "gpt-6.3-astra"
 DEFAULT_EFFORT = "xhigh"
 DEFAULT_STRICT_EFFORT = "ultra"
@@ -1030,11 +1030,26 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
                 return v
         return default
 
+    def _is_fully_parenthesized(s: str) -> bool:
+        if len(s) < 2 or not (s.startswith("(") and s.endswith(")")):
+            return False
+        depth_p = 0
+        for idx, ch in enumerate(s):
+            if ch == "(":
+                depth_p += 1
+            elif ch == ")":
+                depth_p -= 1
+                if depth_p == 0 and idx < len(s) - 1:
+                    return False
+                if depth_p < 0:
+                    return False
+        return depth_p == 0
+
     def _wrap_base(expr: str) -> str:
         s = expr.strip()
         if not s:
             return ""
-        if re.fullmatch(r"[A-Za-z0-9_.]+", s) or (s.startswith("(") and s.endswith(")")):
+        if re.fullmatch(r"[A-Za-z0-9_.]+", s) or _is_fully_parenthesized(s):
             return s
         return f"({s})"
 
@@ -1323,14 +1338,15 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
                             return "#" * lvl + " "
         return ""
 
-    def _append_line(out_lines: list[str], line: str) -> None:
+    def _append_line(out_lines: list[str], line: str, *, charge_budget: bool = True) -> None:
         nonlocal emitted_bytes, budget_exceeded
-        if budget_exceeded:
+        if charge_budget and budget_exceeded:
             return
         out_lines.append(line)
-        emitted_bytes += len(line.encode("utf-8", errors="replace")) + 1
-        if emitted_bytes >= budget_bytes:
-            budget_exceeded = True
+        if charge_budget:
+            emitted_bytes += len(line.encode("utf-8", errors="replace")) + 1
+            if emitted_bytes >= budget_bytes:
+                budget_exceeded = True
 
     def _iter_table_rows(node: ET.Element, depth: int = 0) -> Iterator[ET.Element]:
         if depth > MAX_DOCX_NESTING_DEPTH:
@@ -1345,6 +1361,18 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
             elif _is_w(ch.tag, "sdtContent") or _is_w(ch.tag, "customXml"):
                 yield from _iter_table_rows(ch, depth + 1)
 
+    def _tc_grid_span(tc_elem: ET.Element) -> int:
+        for ch in tc_elem:
+            if _is_w(ch.tag, "tcPr"):
+                for sub in ch:
+                    if _is_w(sub.tag, "gridSpan"):
+                        raw_span = _get_w_attr(sub, "val").strip()
+                        try:
+                            return max(1, min(MAX_DOCX_TABLE_COLS, int(raw_span)))
+                        except ValueError:
+                            return 1
+        return 1
+
     def _collect_cells(node: ET.Element, out_cells: list[str], depth: int = 0) -> int:
         nonlocal total_cells_seen
         cell_real_chars = 0
@@ -1352,13 +1380,19 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
             return 0
         for ch in node:
             if len(out_cells) >= MAX_DOCX_TABLE_COLS or total_cells_seen >= MAX_DOCX_TOTAL_CELLS:
+                structure_warnings.append("table column/cell limit reached; remaining cells omitted")
                 break
             if _is_w(ch.tag, "tc"):
                 total_cells_seen += 1
+                span = _tc_grid_span(ch)
                 cell_lines: list[str] = []
                 cell_real_chars += _extract_blocks(ch, cell_lines, depth + 1, count_global=False)
                 cell_txt = " / ".join(c for c in cell_lines if c).replace("|", "\\|").replace("\n", " ")
                 out_cells.append(cell_txt)
+                # Expand logical gridSpan columns without exceeding MAX_DOCX_TABLE_COLS
+                extra_cols = min(span - 1, MAX_DOCX_TABLE_COLS - len(out_cells))
+                if extra_cols > 0:
+                    out_cells.extend([""] * extra_cols)
             elif _is_w(ch.tag, "sdt"):
                 for sub in ch:
                     if _is_w(sub.tag, "sdtContent"):
@@ -1375,11 +1409,11 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
         count_global: bool = True,
     ) -> int:
         nonlocal meaningful_chars, budget_exceeded
-        if depth > MAX_DOCX_NESTING_DEPTH or budget_exceeded:
+        if depth > MAX_DOCX_NESTING_DEPTH or (count_global and budget_exceeded):
             return 0
         local_real = 0
         for child in container:
-            if budget_exceeded:
+            if count_global and budget_exceeded:
                 break
             if _is_w(child.tag, "p"):
                 txt, rchars = _p_text(child, depth + 1)
@@ -1387,12 +1421,12 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
                 if count_global:
                     meaningful_chars += rchars
                 if txt:
-                    _append_line(out_lines, f"{_heading_prefix(child)}{txt}")
+                    _append_line(out_lines, f"{_heading_prefix(child)}{txt}", charge_budget=count_global)
             elif _is_w(child.tag, "tbl"):
                 header_cols = 0
                 rows_emitted = 0
                 for tr in _iter_table_rows(child, depth + 1):
-                    if budget_exceeded:
+                    if count_global and budget_exceeded:
                         break
                     if rows_emitted >= MAX_DOCX_TABLE_ROWS or total_cells_seen >= MAX_DOCX_TOTAL_CELLS:
                         structure_warnings.append("table row/cell limit reached; remaining rows omitted")
@@ -1406,17 +1440,16 @@ def extract_docx_text(path: Path, max_bytes: int) -> tuple[str, bool, int]:
                         meaningful_chars += rchars
                     if rows_emitted == 0:
                         header_cols = len(cells)
-                        _append_line(out_lines, "| " + " | ".join(cells) + " |")
-                        _append_line(out_lines, "| " + " | ".join(["---"] * max(1, header_cols)) + " |")
+                        _append_line(out_lines, "| " + " | ".join(cells) + " |", charge_budget=count_global)
+                        _append_line(out_lines, "| " + " | ".join(["---"] * max(1, header_cols)) + " |", charge_budget=count_global)
                     else:
                         if len(cells) < header_cols:
                             cells.extend([""] * (header_cols - len(cells)))
-                        elif len(cells) > header_cols:
-                            cells = cells[:header_cols]
-                        _append_line(out_lines, "| " + " | ".join(cells) + " |")
+                        # Never silently drop extra columns when a later row is wider than the first row
+                        _append_line(out_lines, "| " + " | ".join(cells) + " |", charge_budget=count_global)
                     rows_emitted += 1
                 if rows_emitted > 0:
-                    _append_line(out_lines, "")
+                    _append_line(out_lines, "", charge_budget=count_global)
             elif _is_w(child.tag, "sdt"):
                 for sub in child:
                     if _is_w(sub.tag, "sdtContent"):
@@ -1780,7 +1813,7 @@ def _matches_json_type(data: Any, jtype: str) -> bool:
     if jtype == "string":
         return isinstance(data, str)
     if jtype == "integer":
-        return isinstance(data, int) and not isinstance(data, bool)
+        return isinstance(data, int) and not isinstance(data, bool) and abs(data) <= 10**300
     if jtype == "number":
         return _is_finite_number(data)
     if jtype == "boolean":
@@ -2852,6 +2885,8 @@ def validate_and_prepare(args: argparse.Namespace) -> dict[str, Any]:
             "INVALID_OPTION",
             f"--profile {args.profile!r} is only supported in {sorted(PROFILE_MODES)} modes (not '{mode}').",
         )
+    if args.verify_cmd is not None and not args.verify_cmd.strip():
+        raise WrapperError("INVALID_OPTION", "--verify-cmd must not be empty or whitespace.")
     has_verify = bool(args.verify_cmd or args.verify_arg)
     if mode != "loop":
         if has_verify:
@@ -3583,8 +3618,12 @@ def run_codex_streaming(
                 if not line or not line.startswith("{"):
                     continue
                 try:
-                    evt = json.loads(line)
-                except json.JSONDecodeError:
+                    evt = json.loads(
+                        line,
+                        parse_constant=_reject_nonfinite_constant,
+                        parse_float=_parse_finite_float,
+                    )
+                except (json.JSONDecodeError, ValueError):
                     continue
 
                 etype = evt.get("type")
@@ -3971,7 +4010,14 @@ def run_local_verify_command(
                 break
             if proc.poll() is not None and not reader.is_alive():
                 break
-            reader.join(timeout=min(0.1, remaining))
+            wait_step = min(0.1, remaining)
+            if reader.is_alive():
+                reader.join(timeout=wait_step)
+            else:
+                try:
+                    proc.wait(timeout=wait_step)
+                except subprocess.TimeoutExpired:
+                    pass
 
         if timed_out:
             try:
@@ -4825,6 +4871,8 @@ def main() -> int:
             return run_stats()
 
         if args.migrate_stats_from:
+            if args.dry_run:
+                raise WrapperError("INVALID_OPTION", "--migrate-stats-from cannot be combined with --dry-run.")
             return run_migrate_stats_cli(args.migrate_stats_from)
 
         plan = validate_and_prepare(args)
