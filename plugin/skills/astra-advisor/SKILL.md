@@ -8,11 +8,11 @@ description: >-
   review-fix loop.
 ---
 
-# GPT-6.3-Astra 双 AI 分工协同与子代理指南（v1.4.0）
+# GPT-6.3-Astra 双 AI 分工协同与子代理指南（v1.4.1）
 
 本 Skill 通过零第三方依赖脚本 [ask_astra.py](./scripts/ask_astra.py) 直接调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接复用本地 Codex 额度）。
 
-**v1.4.0 设计初心**：让 6.3 真正成为**日常并肩干活、可连续多轮对话的队友**——日常默认 **`high`** 档响应快且省额度，常规模式默认持久化 `thread_id` 方便随时 `resume` 续聊；审阅分**实用把关档（默认，门禁 `75`，重硬伤排查、需求契合与去 AI 味）**和**严格终审档（`--strict`，`ultra` + 门禁 `85`）**；外部背景走 `--review-note`，绝不污染正文。
+**v1.4.1 协同原则**：让 6.3 成为**并肩干活、可连续多轮对话的高水平搭档**——日常默认 **`high`** 档响应快且省额度，常规模式默认持久化 `thread_id` 随时 `resume` 续聊；把关坚持**“抓大放小、绝不放水”**（既深挖硬伤、证据链、结构主线、盲区反例与去 AI 味，又保留作者亮点并给出具体改写示范，不吹毛求疵、不敷衍放水）；派活交接写清目标、已知上下文与禁动边界，外部背景走 `--review-note`，绝不污染正文。
 
 脚本路径（跨平台）：
 - **Windows (PowerShell)**: `python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py"`

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.4.0).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.4.1).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -1620,7 +1620,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertEqual(len(calls), 4)
         # Worker round 1 (index 0) does NOT get reviewer-only note, but DOES get anti-pollution rule
         self.assertNotIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[0]["stdin"])
-        self.assertIn("高质量交付与防污染纪律", calls[0]["stdin"])
+        self.assertIn("严守改动边界", calls[0]["stdin"])
         # Reviewer rounds (indices 1 and 3) DO get reviewer-only note
         self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[1]["stdin"])
         self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[3]["stdin"])
@@ -1663,10 +1663,13 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertIs(d_w["review_passed"], True)
         w_stdin = json.loads(cap_w.read_text(encoding="utf-8").splitlines()[0])["stdin"]
         self.assertIn("实用把关档", w_stdin)
+        self.assertIn("抓大放小、绝不放水", w_stdin)
+        self.assertIn("保留亮点", w_stdin)
+        self.assertIn("改写示范", w_stdin)
         self.assertIn("AI 味", w_stdin)
         self.assertIn("严禁强行按软件安全审计扣分", w_stdin)
 
-        # 4) execute mode now accepts --profile writing so subagent writes naturally like a human
+        # 4) execute mode now accepts --profile writing with scope-boundary & honest assumptions reporting
         cap_e = Path(self.tmp.name) / "v140_exec_cap.jsonl"
         rc_e, d_e = self._run_cli(
             ["--mode", "execute", "--profile", "writing", "--cd", str(self.root), "--prompt", "起草一篇技术博客"],
@@ -1676,7 +1679,8 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertTrue(d_e["persisted"])
         e_stdin = json.loads(cap_e.read_text(encoding="utf-8").splitlines()[0])["stdin"]
         self.assertIn("文章 / 博客 / 方案文案创作", e_stdin)
-        self.assertIn("高质量交付与防污染纪律", e_stdin)
+        self.assertIn("严守改动边界", e_stdin)
+        self.assertIn("自己做了哪些假设", e_stdin)
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(

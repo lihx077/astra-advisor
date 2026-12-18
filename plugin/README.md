@@ -1,4 +1,4 @@
-# GPT-6.3-Astra 双 AI 协同与子代理 (`astra-advisor` v1.4.0)
+# GPT-6.3-Astra 双 AI 协同与子代理 (`astra-advisor` v1.4.1)
 
 本插件将本机已登录的 Codex CLI（默认 `gpt-6.3-astra`，亦支持通过 `ASTRA_ADVISOR_MODEL` / `--model auto` 切换到任意模型，直接复用本地 Codex 额度）深度集成到 Antigravity 官方界面中，让主代理在合适时机主动分工协作。
 
