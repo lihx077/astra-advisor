@@ -1,11 +1,11 @@
 {
   "name": "astra-advisor",
-  "displayName": "GPT-6.3-Astra 协同顾问与子代理",
-  "version": "1.3.4",
-  "description": "自动协同本机 Codex CLI（默认 gpt-6.3-astra，复用本地额度）完成代码/方案/设计报告/IC 实验报告审阅打分（支持直读 .docx）、卡壳破局、多轮连续子代理执行与受控审查返工闭环（Global Antigravity x Codex CLI plugin）。",
+  "displayName": "GPT-6.3-Astra 双 AI 协同与子代理",
+  "version": "1.4.0",
+  "description": "将本机已登录 Codex CLI（默认 gpt-6.3-astra，复用本地额度）变为 Antigravity 的多轮可执行子代理、难题破局伙伴与实用创作/代码把关编辑（默认 high 档流畅多轮续聊，支持文章去 AI 味、直读 .docx、--review-note 防正文污染与 --strict 严格审计）。",
   "suggestedPrompts": [
-    "请让 gpt-6.3-astra 对当前代码、技术方案或设计/实验报告（支持 .docx）做一轮严格审阅、打分并提出修改意见",
-    "把这项任务委派给 gpt-6.3-astra 执行并跑完自动验证与独立复审（必要时连续多轮迭代），完成后由你验收",
-    "查看当前 astra-advisor 累计调用统计（--stats）或请 gpt-6.3-astra 协助排查当前疑难问题"
+    "把这项独立模块/改写任务直接委派给 gpt-6.3-astra 当子代理执行，完成后由你验收（需要微调时在同一会话连续续聊）",
+    "请让 gpt-6.3-astra 帮我实用把关这份文章/设计报告/代码（支持 .docx，外部前提走 --review-note）：查明显硬伤、看是否满足要求、去掉 AI 味改得像真人做的",
+    "排查当前卡壳的疑难问题（unblock）或查看 astra-advisor 累计用量统计（--stats）"
   ]
 }

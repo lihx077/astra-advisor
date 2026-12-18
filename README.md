@@ -44,6 +44,8 @@
 - **Reuse your existing Codex CLI quota directly**: Calls `codex exec` / `review` / `resume` / `fork` against your local `codex login` session—no proxy servers, no wrapper IDE, no extra API keys.
 - **Native Antigravity experience**: Installs as a standard global Antigravity plugin (`~/.gemini/config/plugins/astra-advisor`), automatically active across every workspace and toggleable with one click in Antigravity's Plugins page.
 - **Decoupled Quality Gate (`ok` vs `review_passed`)**: Separates runtime success (`ok`) from quality acceptance (`review_passed`, `--min-score`, optional `--fail-on-gate` exit code `3`). Rejects duplicate JSON keys, `NaN`/`Infinity`, oversized integer bounds, and contradictory `critical + approve/approve_with_minor_fixes` verdicts.
+- **True Multi-Agent Delegation & Multi-Turn Continuity**: Defaults to **`high`** effort (fast, responsive, quota-friendly) and persists `thread_id` across `execute`, `review`, `advise`, `unblock`, `fork`, `resume`, and `loop` (use `--ephemeral` for one-off calls)—so Antigravity actively delegates independent modules, heavy reasoning, and writing rewrites, and seamlessly continues via `resume`.
+- **Practical Peer Polish vs. Strict Audit (`--strict`)**: Default `review` / `advise` uses a pragmatic peer/editor stance (gate `75`) focused on removing real errors, checking requirement fit, raising quality, and eliminating stiff AI-isms—never forcing software security nitpicks onto articles/reports (`--profile writing|report|ic-report|paper|plan`). Add `--strict` (`ultra`, gate `85`) when you actually want a deep release/security audit.
 - **Clean Deliverables & Out-of-Band Reviewer Context (`--review-note`)**: Prevents review-gaming annotation pollution (agents adding ugly parenthetical disclaimers or reviewer notes into your articles/reports/code just to raise review scores). Pass external context, template constraints, or missing-figure notes cleanly via `--review-note` / `--review-note-file` so only the reviewer sees them while your deliverables stay clean.
 - **Zero-dependency `.docx` Report Audits**: Directly reads `.docx` design docs, lab reports, and IC/hardware reports via stdlib `zipfile` + `ElementTree`—supporting Transitional & Strict OOXML, content controls (`w:sdt`), `gridSpan` merged tables, and common Word OMML math equations (`sqrt`, fractions, superscripts/subscripts with balanced parens, `∑`/`∫`, matrices, functions).
 - **Zero-quota Diagnostics & Local Stats**: `--doctor` validates Python, Codex CLI, login status, subcommands, MCP configs, and schemas; `--stats` aggregates cumulative calls, review pass rate, average score, and token usage in an independent user state directory (preserved across upgrades, never logging prompts or paths).
@@ -54,14 +56,14 @@
 
 | Mode (`--mode`) | Purpose | Default Effort | Sandbox Policy | Key Capabilities |
 | :--- | :--- | :--- | :--- | :--- |
-| `review` | Code / plan / design & IC report / paper audit & 0–100 scoring | `xhigh` (`--strict` → `ultra`) | **Forced `read-only`** | `--profile code\|plan\|report\|ic-report\|paper`, zero-dep `.docx`, strict JSON + `review_passed` gate, `--fail-on-gate`, optional `--persist` |
-| `git-review` | Native `codex exec review` on Git diffs/commits | `xhigh` (`--strict` → `ultra`) | **Forced `read-only`** | `--uncommitted` / `--base` / `--commit` freeform diff review |
-| `advise` | Architecture trade-offs & second-opinion critique | `xhigh` (`--strict` → `ultra`) | **Forced `read-only`** | Supports `--profile` and `--structured` JSON output |
-| `unblock` | Escalation when stuck in debugging loops | **`ultra`** | **Forced `read-only`** | Strict step-by-step troubleshooting JSON schema |
-| `execute` | Delegable coding/testing subagent | `xhigh` (`--strict` → `ultra`) | Default `workspace-write` | Persisted `thread_id`, `--add-dir`, `--worktree`, authorized `--full-access` |
-| `fork` | Branch an existing `thread_id` into an independent session | `xhigh` (`--strict` → `ultra`) | Default `workspace-write` | Verifies new `thread_id != parent`, optional `--worktree` |
-| `resume` | Multi-turn continuation on an existing `thread_id` | `xhigh` (`--strict` → `ultra`) | **Default `read-only`** | Explicit `--sandbox workspace-write`, `--inherit-sandbox`, or authorized `--full-access` |
-| `loop` | Bounded **execute → verify → independent review → fix** loop | `xhigh` (`--strict` / `--review-effort`) | Worker `workspace-write`; Reviewer **`read-only`** | 1–3 rounds (`--max-rounds`), explicit `--allow-host-verify` + `--verify-arg`, wrapper-managed `--worktree`, immutable `--image` SHA-256 snapshots |
+| `execute` | Delegable coding, testing, or writing subagent | `high` (`--strict` → `ultra`) | Default `workspace-write` | Persisted `thread_id`, `--profile`, `--add-dir`, `--worktree`, authorized `--full-access` |
+| `resume` | Multi-turn continuation on any persisted `thread_id` | `high` (`--strict` → `ultra`) | **Default `read-only`** | Explicit `--sandbox workspace-write`, `--inherit-sandbox`, or authorized `--full-access` |
+| `fork` | Branch an existing `thread_id` into an independent session | `high` (`--strict` → `ultra`) | Default `workspace-write` | Verifies new `thread_id != parent`, optional `--worktree` |
+| `advise` | Editorial polish, anti-AI-ism critique & architecture trade-offs | `high` (`--strict` → `ultra`) | **Forced `read-only`** | Persisted by default, supports `--profile`, `--review-note`, and `--structured` JSON |
+| `review` | Practical peer check (default gate `75`) or strict audit (`--strict` gate `85`) | `high` (`--strict` → `ultra`) | **Forced `read-only`** | Persisted by default, `--profile code\|plan\|writing\|report\|ic-report\|paper`, zero-dep `.docx`, `--review-note`, `--fail-on-gate` |
+| `unblock` | Escalation when stuck in debugging loops | **`ultra`** | **Forced `read-only`** | Persisted by default (can follow with `resume`), strict troubleshooting JSON |
+| `git-review` | Native `codex exec review` on Git diffs/commits | `high` (`--strict` → `ultra`) | **Forced `read-only`** | `--uncommitted` / `--base` / `--commit` freeform diff review |
+| `loop` | Bounded **execute → verify → independent review → fix** loop | `high` (`--strict` / `--review-effort`) | Worker `workspace-write`; Reviewer **`read-only`** | 1–3 rounds (`--max-rounds`), explicit `--allow-host-verify` + `--verify-arg`, wrapper-managed `--worktree`, immutable `--image` SHA-256 snapshots |
 
 ---
 
@@ -109,7 +111,7 @@ Precedence: **CLI flags (`--model` / `--effort` / `--strict`) > Environment vari
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
 | `ASTRA_ADVISOR_MODEL` | `gpt-6.3-astra` | Set to `auto` to inherit `~/.codex/config.toml` default model |
-| `ASTRA_ADVISOR_EFFORT` | `xhigh` | Default reasoning effort (`auto`/`none`/`low`/`medium`/`high`/`xhigh`/`ultra`/`max`) |
+| `ASTRA_ADVISOR_EFFORT` | `high` | Everyday collaboration reasoning effort (`auto`/`none`/`low`/`medium`/`high`/`xhigh`/`ultra`/`max`) |
 | `ASTRA_ADVISOR_STRICT_EFFORT` | `ultra` | Reasoning effort for `--strict` reviews and `unblock` |
 | `ASTRA_ADVISOR_TIMEOUT` | `1800` | Hard subprocess timeout in seconds |
 | `ASTRA_ADVISOR_STATS_FILE` | User state dir `usage_stats.jsonl` | Optional override (`%LOCALAPPDATA%\astra-advisor\usage_stats.jsonl` on Win, `~/.local/state/astra-advisor/usage_stats.jsonl` on POSIX) |

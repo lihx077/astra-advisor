@@ -2,7 +2,7 @@
 
 # astra-advisor
 
-**Google Antigravity × 本机 OpenAI Codex CLI 自动协同插件 (v1.3.4)**
+**Google Antigravity × 本机 OpenAI Codex CLI 自动协同插件 (v1.4.0)**
 
 [![CI](https://github.com/lihx077/astra-advisor/actions/workflows/ci.yml/badge.svg)](https://github.com/lihx077/astra-advisor/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/lihx077/astra-advisor?display_name=tag)](https://github.com/lihx077/astra-advisor/releases)
@@ -24,6 +24,8 @@
 
 ## 核心特性
 
+- **真正用起来的子代理分工与多轮连续协作（v1.4.0 核心升级）**：日常默认使用 **`high`** 档（速度快、省额度、质量稳），且 `execute` / `review` / `advise` / `unblock` / `fork` / `resume` 默认持久化返回 `thread_id`——主代理会主动把独立模块、重推理推导、文章润色派给 6.3 当子代理执行，并直接用 `resume` 在原会话连续多轮微调。
+- **实用创作把关 vs 严格审计分档**：默认 `review` / `advise` 采用实用同行/编辑视角（门禁 `75`），专盯**去除明显硬伤、核对是否满足要求、提升品质与去 AI 味（改得像真人高手做的）**，支持 `--profile writing|report|ic-report|paper|plan|code`（绝不拿代码安全审计标准硬量文章）；仅在高风险代码或发版终审时加 `--strict` 切到 `ultra` + 门禁 `85`。
 - **防正文污染 + 独立审阅背景通道（`--review-note` / `--review-note-file`）**：彻底解决“模型为了刷高审阅分而在文章/报告/代码里塞多余括号解释或审阅备注、且改完不删”的痛点。外部图片、模板要求、刻意省略等背景细节通过 `--review-note` 单独传给审阅员，同时在规则、审阅 Prompt 与返工 Prompt 三处硬性禁止污染正文。
 - **零第三方中转，直接消耗本机 Codex 额度**：通过 `codex exec` 直接复用你本机 `codex login` 的登录态，无需额外 API Key，也无需安装第三方套壳客户端。
 - **自动触发 + 全局一键开关**：以 Antigravity 全局插件（`rules/AGENTS.md` + `SKILL.md` + 零第三方依赖 Python 包装脚本）形式安装，打开任意项目自动生效，可在插件页随时一键启停。
@@ -90,7 +92,7 @@ chmod +x install.sh uninstall.sh
 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `ASTRA_ADVISOR_MODEL` | `gpt-6.3-astra` | 设为 `auto` 则自动继承 `~/.codex/config.toml` 默认模型 |
-| `ASTRA_ADVISOR_EFFORT` | `xhigh` | 常规场景推理强度（`auto`/`none`/`low`/`medium`/`high`/`xhigh`/`ultra`/`max`） |
+| `ASTRA_ADVISOR_EFFORT` | `high` | 日常协作推理强度（`auto`/`none`/`low`/`medium`/`high`/`xhigh`/`ultra`/`max`） |
 | `ASTRA_ADVISOR_STRICT_EFFORT` | `ultra` | `--strict` 终审与 `unblock` 破局档位 |
 | `ASTRA_ADVISOR_TIMEOUT` | `1800` | 单次调用硬超时（秒） |
 | `ASTRA_ADVISOR_STATS_FILE` | 独立用户状态目录 `usage_stats.jsonl` | 可选，默认 `%LOCALAPPDATA%\astra-advisor\usage_stats.jsonl`（Win）或 `~/.local/state/astra-advisor/usage_stats.jsonl`（macOS/Linux） |

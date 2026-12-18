@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.3.4).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.4.0).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -1069,7 +1069,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertFalse(self._pid_is_alive(gc_pid), f"Verify grandchild PID {gc_pid} survived timeout!")
 
     def test_v131_loop_option_matrix_context_mcp_rescan_review_effort_auto_and_timeout_meta(self) -> None:
-        # Reject loop + --ephemeral, loop + --add-dir, execute + non-auto --profile
+        # Reject loop + --ephemeral, loop + --add-dir, unblock + non-auto --profile
         rc_eph, d_eph = self._run_cli(["--mode", "loop", "--ephemeral", "--cd", str(self.root), "--prompt", "x"])
         self.assertEqual(d_eph.get("error_code"), "INVALID_OPTION_COMBINATION")
 
@@ -1079,7 +1079,7 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertEqual(d_ad.get("error_code"), "INVALID_OPTION")
 
         rc_pr, d_pr = self._run_cli(
-            ["--mode", "execute", "--profile", "ic-report", "--cd", str(self.root), "--prompt", "x"]
+            ["--mode", "unblock", "--profile", "ic-report", "--cd", str(self.root), "--prompt", "x"]
         )
         self.assertEqual(d_pr.get("error_code"), "INVALID_OPTION")
 
@@ -1620,12 +1620,63 @@ class AskAstraRegressionTests(unittest.TestCase):
         self.assertEqual(len(calls), 4)
         # Worker round 1 (index 0) does NOT get reviewer-only note, but DOES get anti-pollution rule
         self.assertNotIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[0]["stdin"])
-        self.assertIn("防正文污染纪律", calls[0]["stdin"])
+        self.assertIn("高质量交付与防污染纪律", calls[0]["stdin"])
         # Reviewer rounds (indices 1 and 3) DO get reviewer-only note
         self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[1]["stdin"])
         self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[3]["stdin"])
         # Worker round 2 fix prompt (index 2) contains explicit anti-pollution instruction
         self.assertIn("强制防污染要求", calls[2]["stdin"])
+
+    def test_v140_practical_defaults_writing_profile_persisted_sessions_and_strict_split(self) -> None:
+        # 1) Default effort is `high`, default review min_score is 75, and review/advise/unblock persist by default
+        rc_def, d_def = self._run_cli(
+            ["--mode", "review", "--profile", "writing", "--cd", str(self.root), "--prompt", "审阅文章", "--dry-run"]
+        )
+        self.assertEqual(rc_def, 0)
+        self.assertEqual(d_def["reasoning_effort"], "high")
+        self.assertEqual(d_def["min_score"], 75)
+        self.assertTrue(d_def["persisted"])
+
+        # --ephemeral still turns persistence off cleanly
+        rc_eph, d_eph = self._run_cli(
+            ["--mode", "advise", "--ephemeral", "--cd", str(self.root), "--prompt", "看下", "--dry-run"]
+        )
+        self.assertEqual(rc_eph, 0)
+        self.assertFalse(d_eph["persisted"])
+
+        # 2) --strict escalates to ultra AND raises default min_score to 85
+        rc_str, d_str = self._run_cli(
+            ["--mode", "review", "--strict", "--profile", "code", "--cd", str(self.root), "--prompt", "终审", "--dry-run"]
+        )
+        self.assertEqual(rc_str, 0)
+        self.assertEqual(d_str["reasoning_effort"], "ultra")
+        self.assertEqual(d_str["min_score"], 85)
+
+        # 3) Non-code writing profile injects anti-AI-ism & non-code security guidance (not software security nitpicking)
+        cap_w = Path(self.tmp.name) / "v140_writing_cap.jsonl"
+        rc_w, d_w = self._run_cli(
+            ["--mode", "review", "--profile", "writing", "--cd", str(self.root), "--prompt", "帮我把关这篇文章"],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_84_approve", "MOCK_CAPTURE_LOG": str(cap_w)},
+        )
+        self.assertEqual(rc_w, 0)
+        # 84 >= 75 practical default gate -> passes!
+        self.assertIs(d_w["review_passed"], True)
+        w_stdin = json.loads(cap_w.read_text(encoding="utf-8").splitlines()[0])["stdin"]
+        self.assertIn("实用把关档", w_stdin)
+        self.assertIn("AI 味", w_stdin)
+        self.assertIn("严禁强行按软件安全审计扣分", w_stdin)
+
+        # 4) execute mode now accepts --profile writing so subagent writes naturally like a human
+        cap_e = Path(self.tmp.name) / "v140_exec_cap.jsonl"
+        rc_e, d_e = self._run_cli(
+            ["--mode", "execute", "--profile", "writing", "--cd", str(self.root), "--prompt", "起草一篇技术博客"],
+            env_overrides={"MOCK_CAPTURE_LOG": str(cap_e)},
+        )
+        self.assertEqual(rc_e, 0)
+        self.assertTrue(d_e["persisted"])
+        e_stdin = json.loads(cap_e.read_text(encoding="utf-8").splitlines()[0])["stdin"]
+        self.assertIn("文章 / 博客 / 方案文案创作", e_stdin)
+        self.assertIn("高质量交付与防污染纪律", e_stdin)
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(
