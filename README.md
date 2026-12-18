@@ -44,6 +44,7 @@
 - **Reuse your existing Codex CLI quota directly**: Calls `codex exec` / `review` / `resume` / `fork` against your local `codex login` session—no proxy servers, no wrapper IDE, no extra API keys.
 - **Native Antigravity experience**: Installs as a standard global Antigravity plugin (`~/.gemini/config/plugins/astra-advisor`), automatically active across every workspace and toggleable with one click in Antigravity's Plugins page.
 - **Decoupled Quality Gate (`ok` vs `review_passed`)**: Separates runtime success (`ok`) from quality acceptance (`review_passed`, `--min-score`, optional `--fail-on-gate` exit code `3`). Rejects duplicate JSON keys, `NaN`/`Infinity`, oversized integer bounds, and contradictory `critical + approve/approve_with_minor_fixes` verdicts.
+- **Clean Deliverables & Out-of-Band Reviewer Context (`--review-note`)**: Prevents review-gaming annotation pollution (agents adding ugly parenthetical disclaimers or reviewer notes into your articles/reports/code just to raise review scores). Pass external context, template constraints, or missing-figure notes cleanly via `--review-note` / `--review-note-file` so only the reviewer sees them while your deliverables stay clean.
 - **Zero-dependency `.docx` Report Audits**: Directly reads `.docx` design docs, lab reports, and IC/hardware reports via stdlib `zipfile` + `ElementTree`—supporting Transitional & Strict OOXML, content controls (`w:sdt`), `gridSpan` merged tables, and common Word OMML math equations (`sqrt`, fractions, superscripts/subscripts with balanced parens, `∑`/`∫`, matrices, functions).
 - **Zero-quota Diagnostics & Local Stats**: `--doctor` validates Python, Codex CLI, login status, subcommands, MCP configs, and schemas; `--stats` aggregates cumulative calls, review pass rate, average score, and token usage in an independent user state directory (preserved across upgrades, never logging prompts or paths).
 
@@ -126,9 +127,11 @@ $ASTRA = "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-adv
 python $ASTRA --doctor
 python $ASTRA --stats
 
-# 2) Strict .docx engineering / IC report audit with --persist for follow-up Q&A
+# 2) Strict .docx engineering / IC report audit with --review-note (keeps deliverables clean!)
 python $ASTRA --mode review --strict --persist --profile ic-report --min-score 85 --fail-on-gate `
-  --cd . --context-file docs/design_report.docx --out review_report.json `
+  --cd . --context-file docs/design_report.docx `
+  --review-note "Figures 2-3 are external waveform screenshots not visible in text extraction; do not deduct points or ask for inline parenthetical notes." `
+  --out review_report.json `
   --prompt "Audit this IC lab report for formula derivations, physical units, and simulation consistency."
 
 # 3) Bounded execute -> authorized host verify -> independent review -> fix loop (max 2 rounds)

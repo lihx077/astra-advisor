@@ -2,7 +2,7 @@
 
 # astra-advisor
 
-**Google Antigravity × 本机 OpenAI Codex CLI 自动协同插件 (v1.3.3)**
+**Google Antigravity × 本机 OpenAI Codex CLI 自动协同插件 (v1.3.4)**
 
 [![CI](https://github.com/lihx077/astra-advisor/actions/workflows/ci.yml/badge.svg)](https://github.com/lihx077/astra-advisor/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/lihx077/astra-advisor?display_name=tag)](https://github.com/lihx077/astra-advisor/releases)
@@ -24,6 +24,7 @@
 
 ## 核心特性
 
+- **防正文污染 + 独立审阅背景通道（`--review-note` / `--review-note-file`）**：彻底解决“模型为了刷高审阅分而在文章/报告/代码里塞多余括号解释或审阅备注、且改完不删”的痛点。外部图片、模板要求、刻意省略等背景细节通过 `--review-note` 单独传给审阅员，同时在规则、审阅 Prompt 与返工 Prompt 三处硬性禁止污染正文。
 - **零第三方中转，直接消耗本机 Codex 额度**：通过 `codex exec` 直接复用你本机 `codex login` 的登录态，无需额外 API Key，也无需安装第三方套壳客户端。
 - **自动触发 + 全局一键开关**：以 Antigravity 全局插件（`rules/AGENTS.md` + `SKILL.md` + 零第三方依赖 Python 包装脚本）形式安装，打开任意项目自动生效，可在插件页随时一键启停。
 - **8 种协作模式与严格质量门禁**：

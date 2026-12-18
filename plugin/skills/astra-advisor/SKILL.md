@@ -9,9 +9,9 @@ description: >-
   how to execute when stuck, or delegating bounded coding/refactoring/testing work.
 ---
 
-# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.3）
+# GPT-6.3-Astra 协同顾问与子代理使用指南（v1.3.4）
 
-本 Skill 通过内置包装脚本 [ask_astra.py](./scripts/ask_astra.py) 稳定调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接消耗本地 Codex 额度），自带实时 `stderr` 进度流、独立质量门禁（区分 `ok` 与 `review_passed`，递归拒绝重复键与非有限 JSON 数值，可选 `--fail-on-gate` 返回码 `3`）、专项评审模板（`--profile`）、零依赖 `.docx` 直读（支持 Transitional/Strict OOXML、内容控件、有界表格与常用 OMML 数学结构）、独立用户状态目录受锁脱敏统计（`--stats`）、可信 PATH 可执行路径解析、敏感文件拦截、每阶段动态 MCP 隔离、包装器托管 Worktree（基于 detached `HEAD` 并映射子目录）、进程树超时清理与原子写入保护。
+本 Skill 通过内置包装脚本 [ask_astra.py](./scripts/ask_astra.py) 稳定调用本机已登录的 Codex CLI（默认模型 `gpt-6.3-astra`，亦支持 `--model auto` 或环境变量覆盖，直接消耗本地 Codex 额度），自带实时 `stderr` 进度流、独立质量门禁（区分 `ok` 与 `review_passed`，递归拒绝重复键与非有限 JSON 数值，可选 `--fail-on-gate` 返回码 `3`）、专项评审模板（`--profile`）、**独立审阅背景通道（`--review-note` / `--review-note-file`）与防正文污染约束**、零依赖 `.docx` 直读（支持 Transitional/Strict OOXML、内容控件、`<w:gridSpan>` 合并表头有界表格与常用 OMML 数学结构）、独立用户状态目录受锁脱敏统计（`--stats`）、可信 PATH 可执行路径解析、敏感文件拦截、每阶段动态 MCP 隔离、包装器托管 Worktree（基于 detached `HEAD` 并映射子目录）、进程树超时清理与原子写入保护。
 
 脚本路径（跨平台）：
 - **Windows (PowerShell)**: `python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py"`
@@ -44,14 +44,17 @@ python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advis
 
 > **异步等待提示**：`xhigh` / `ultra` 深度推理通常运行 1–8 分钟。调用 `run_command` 时请设置 `WaitMsBeforeAsync=5000` 并配合 `NotificationTimeoutSeconds=600`（状态唤醒；硬超时由 `--timeout` 控制，默认 1800s）。
 
-### 1. 审阅设计报告 / IC 实验报告（支持零依赖直读 `.docx`）
+### 1. 审阅设计报告 / IC 实验报告（支持零依赖直读 `.docx` + `--review-note` 传入审阅背景）
 
 ```powershell
 # --profile 可选: auto | code | plan | report | ic-report | paper
+# --review-note（可重复）或 --review-note-file 用于单独告知审阅员外部前提/限制，避免把免责括号写进正文
 python "$env:USERPROFILE\.gemini\config\plugins\astra-advisor\skills\astra-advisor\scripts\ask_astra.py" `
   --mode review --strict --persist --profile ic-report --min-score 85 `
   --cd "<项目目录>" `
   --context-file "docs/sram_lab_report.docx" `
+  --review-note "图 2/图 3 为外部仿真波形截图，纯文本看不到请勿据此扣分，也不要要求在正文加括号说明。" `
+  --review-note "公式 (1) 按课程模板直接引用标准结论，刻意省略推导过程。" `
   --out "review_report.json" `
   --prompt "请按 IC 实验报告标准严格审阅这份文档，核对公式推导、物理量单位、仿真参数与结论一致性并打分。"
 ```

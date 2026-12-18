@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive offline-capable regression suite for ask_astra.py (v1.3.3).
+Comprehensive offline-capable regression suite for ask_astra.py (v1.3.4).
 
 Uses a local mock Codex CLI via ASTRA_ADVISOR_CODEX_BIN so every test runs
 reliably on CI and contributor machines without Codex CLI installed or logged in.
@@ -1558,6 +1558,74 @@ class AskAstraRegressionTests(unittest.TestCase):
         rc_dm, d_dm = self._run_cli(["--migrate-stats-from", str(self.root / "x.jsonl"), "--dry-run"])
         self.assertNotEqual(rc_dm, 0)
         self.assertEqual(d_dm.get("error_code"), "INVALID_OPTION")
+
+    def test_v134_review_note_channel_anti_pollution_and_loop_isolation(self) -> None:
+        # 1) Reject --review-note in unsupported modes and reject external/sensitive --review-note-file
+        rc_bad_mode, d_bad_mode = self._run_cli(
+            ["--mode", "execute", "--review-note", "bg", "--cd", str(self.root), "--prompt", "do"]
+        )
+        self.assertEqual(d_bad_mode.get("error_code"), "INVALID_OPTION")
+
+        rc_ext, d_ext = self._run_cli(
+            ["--mode", "review", "--review-note-file", "../outside/ext.txt", "--cd", str(self.root), "--prompt", "check", "--dry-run"]
+        )
+        self.assertEqual(d_ext.get("error_code"), "EXTERNAL_PATH_BLOCKED")
+
+        rc_sens, d_sens = self._run_cli(
+            ["--mode", "review", "--review-note-file", ".env", "--cd", str(self.root), "--prompt", "check", "--dry-run"]
+        )
+        self.assertEqual(d_sens.get("error_code"), "SENSITIVE_FILE_BLOCKED")
+
+        # 2) Review mode injects --review-note + --review-note-file + anti-pollution discipline into reviewer stdin
+        note_file = self.root / "bg_notes.txt"
+        note_file.write_text("NOTE_FILE_BG_888: 图2为外部波形截图", encoding="utf-8")
+        cap_rev = Path(self.tmp.name) / "v134_rev_cap.jsonl"
+        rc_rev, d_rev = self._run_cli(
+            [
+                "--mode", "review",
+                "--review-note", "CLI_NOTE_999: 公式1按课程模板省略推导",
+                "--review-note-file", "bg_notes.txt",
+                "--cd", str(self.root),
+                "--prompt", "审阅报告",
+            ],
+            env_overrides={"MOCK_CODEX_SCENARIO": "review_85_approve", "MOCK_CAPTURE_LOG": str(cap_rev)},
+        )
+        self.assertEqual(rc_rev, 0)
+        self.assertTrue(d_rev["review_passed"])
+        rev_stdin = json.loads(cap_rev.read_text(encoding="utf-8").splitlines()[0])["stdin"]
+        self.assertIn("审阅背景与已知前提", rev_stdin)
+        self.assertIn("CLI_NOTE_999", rev_stdin)
+        self.assertIn("NOTE_FILE_BG_888", rev_stdin)
+        self.assertIn("防正文污染纪律", rev_stdin)
+
+        # 3) Loop mode passes --review-note ONLY to independent review stages, and includes anti-pollution guard in worker & fix prompts
+        cap_lp = Path(self.tmp.name) / "v134_loop_cap.jsonl"
+        cnt_lp = Path(self.tmp.name) / "v134_loop_cnt.txt"
+        rc_lp, d_lp = self._run_cli(
+            [
+                "--mode", "loop", "--max-rounds", "2",
+                "--review-note", "LOOP_REVIEWER_ONLY_NOTE_555",
+                "--cd", str(self.root),
+                "--prompt", "写文档",
+            ],
+            env_overrides={
+                "MOCK_CODEX_SCENARIO": "loop_two_rounds",
+                "MOCK_LOOP_COUNTER": str(cnt_lp),
+                "MOCK_CAPTURE_LOG": str(cap_lp),
+            },
+        )
+        self.assertEqual(rc_lp, 0)
+        self.assertTrue(d_lp["loop_passed"])
+        calls = [json.loads(ln) for ln in cap_lp.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        self.assertEqual(len(calls), 4)
+        # Worker round 1 (index 0) does NOT get reviewer-only note, but DOES get anti-pollution rule
+        self.assertNotIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[0]["stdin"])
+        self.assertIn("防正文污染纪律", calls[0]["stdin"])
+        # Reviewer rounds (indices 1 and 3) DO get reviewer-only note
+        self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[1]["stdin"])
+        self.assertIn("LOOP_REVIEWER_ONLY_NOTE_555", calls[3]["stdin"])
+        # Worker round 2 fix prompt (index 2) contains explicit anti-pollution instruction
+        self.assertIn("强制防污染要求", calls[2]["stdin"])
 
     def test_error_diagnostics_redacted_by_default(self) -> None:
         rc, data = self._run_cli(
